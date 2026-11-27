@@ -1,0 +1,8 @@
+# Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
+notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
+sessions: 1
+accelerator: gpu       # 2 x Tesla T4
+internet: true         # needed to clone the repo, pip and download models/datasets
+budget_hours: 2        # raise per stage once the smoke run passes
+setup: ""
+run: "STAGE=smoke bash run_kaggle.sh {session}"

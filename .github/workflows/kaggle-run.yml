@@ -1,0 +1,37 @@
+# .github/workflows/kaggle-run.yml của repo nghiên cứu. Cần một secret của repo: CI_RUN_SECRET (cùng giá trị với Worker)
+# và một biến (Variables) KAGGLE_BOT_URL (địa chỉ Worker, ví dụ https://message-talisman-bot.<tên>.workers.dev).
+# Chạy khi PUBLISH một release (bản nháp không chạy) hoặc bấm tay (workflow_dispatch). KHÔNG chạy mỗi commit vì mỗi lần chạy tốn quota GPU.
+# Mỗi release là một round: toàn bộ session vào hàng đợi của bot, cái nào có chỗ chạy ngay, còn lại tự chạy khi có tài khoản trống.
+# Release đánh dấu pre-release chỉ chạy dry_run (xem kế hoạch phân bổ, không đẩy gì lên Kaggle).
+# Nên bật tag ruleset để chỉ chủ repo tạo được tag của release.
+name: kaggle-run
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run: { description: "Chỉ xem kế hoạch chọn tài khoản, không chạy", type: boolean, default: false }
+jobs:
+  launch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Gọi bot chạy thực nghiệm trên Kaggle
+        env:
+          CI_RUN_SECRET: ${{ secrets.CI_RUN_SECRET }}
+          BOT_URL: ${{ vars.KAGGLE_BOT_URL }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          IS_PRERELEASE: ${{ github.event.release.prerelease }}
+          IN_DRY: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          dry=false
+          if [ "${IN_DRY:-false}" = "true" ] || [ "${IS_PRERELEASE:-false}" = "true" ]; then dry=true; fi
+          tag=${RELEASE_TAG:-$(git rev-parse --short HEAD)}
+          body=$(yq -o=json kaggle-run.yml | jq -c --arg repo "$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" --arg tag "$tag" --argjson dry "$dry" \
+            '{repo:$repo, sha:$sha, tag:$tag, manifest:., dry_run:$dry}')
+          ts=$(date +%s)000
+          sig=$(printf '%s.%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$CI_RUN_SECRET" -hex | sed 's/^.* //')
+          curl -sS --fail-with-body -X POST "$BOT_URL/ci/kaggle-run" -H "content-type: application/json" \
+            -H "x-ci-timestamp: $ts" -H "x-ci-signature: sha256=$sig" --data-binary "$body" | tee response.json | jq .
+          jq -e '.ok == true' response.json > /dev/null
