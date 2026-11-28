@@ -71,12 +71,23 @@ def cmd_baseline(a):
     report["zip_problems"] = problems
     if a.phase == "dev":
         report["st3"] = ex.dev_st3(w, cfg["st3"])
-        report["st2"] = {"logloss": metrics.st2_score(ex.dev_st2_frame(w), s2["p_positive"])}
+        report["st2"] = ex.dev_st2(w, cfg["st2"])
+        v = list(report["st2"]["logloss_by_seed"].values())
+        report["st2"].update(logloss_mean=float(np.mean(v)), logloss_sd=float(np.std(v, ddof=1)))
         report["st1"] = ex.score_st1_dev(inp, text, mm)
     (out / f"report_{a.phase}.json").write_text(json.dumps(report, indent=2, default=float))
     print(json.dumps(report, indent=2, default=float))
     if any(problems.values()):
         raise SystemExit("invalid submission zip(s)")
+
+
+def cmd_reference(a):
+    w = ex.World()
+    res = ex.reference_dev(w)
+    res["st1_starter_kit_svm"] = ex.starter_st1(w)
+    Path(a.out).mkdir(parents=True, exist_ok=True)
+    (Path(a.out) / "reference_dev.json").write_text(json.dumps(res, indent=2, default=float))
+    print(json.dumps(res, indent=2, default=float))
 
 
 def main():
@@ -92,6 +103,9 @@ def main():
     b.add_argument("--phase", default="dev", choices=["dev", "test"])
     b.add_argument("--out", default="outputs")
     b.set_defaults(fn=cmd_baseline)
+    r = sp.add_parser("reference")
+    r.add_argument("--out", default="outputs")
+    r.set_defaults(fn=cmd_reference)
     a = p.parse_args()
     a.fn(a)
 

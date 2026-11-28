@@ -100,18 +100,18 @@ def dev_st2_frame(w):
     return dev.merge(gold, on=["painting", "target_language"], how="left")
 
 
-def predict_st2(w, spec, phase):
+def predict_st2(w, spec, phase, seed=42):
     fit = w.shares[w.shares["split"] == "train"] if phase == "dev" else w.shares
     fit = fit.reset_index(drop=True)
     test = data.phase_input(phase, "st2").rename(columns={"source_p_positive": "source_p"})
-    q = st2_model(spec).fit(st2_train_triples(fit, 42), fit).predict(test)
+    q = st2_model(spec).fit(st2_train_triples(fit, seed), fit).predict(test)
     return test.assign(p_positive=np.asarray(q).round(6))[["painting", "source_language", "target_language", "p_positive"]]
 
 
-def dev_st2(w, spec):
+def dev_st2(w, spec, seeds=data.SEEDS):
+    """Dev log loss per simulation seed (the training triples are random draws)."""
     dev = dev_st2_frame(w)
-    q = predict_st2(w, spec, "dev")["p_positive"]
-    return {"logloss": metrics.st2_score(dev, q)}
+    return {"logloss_by_seed": {s: metrics.st2_score(dev, predict_st2(w, spec, "dev", s)["p_positive"]) for s in seeds}}
 
 
 # ---------------------------------------------------------------- ST1
@@ -198,3 +198,37 @@ def score_st1_dev(inp, text, mm):
     a, b, p = metrics.mcnemar_one_sided((r["mm"] == r["emotion"]).to_numpy(), (x["mm"] == r["emotion"]).to_numpy())
     out.update(decoy_real_wins=a, decoy_wrong_wins=b, decoy_p=p, f1_mm_on_decoys=metrics.st1_score(r, x["mm"]))
     return out
+
+
+# ---------------------------------------------------------------- reference points
+def reference_dev(w):
+    """Trivial and official-style references on official dev (no tuning on dev)."""
+    out = {}
+    tr, va = w.train_val(w.shares)
+    prior = st3.language_prior(tr)
+    q = va["language"].map(prior)
+    out["st3_language_prior"] = {"contrast": metrics.st3_contrast(va, q), "logloss": metrics.st3_logloss(va, q)}
+    out["st3_official_port_b32"] = dev_st3(w, {"model": "official", "emb": "b32"})
+    dev = dev_st2_frame(w)
+    p2, ov = st2.prior_of(tr)
+    out["st2_copy_source"] = {"logloss": metrics.st2_score(dev, dev["source_p"])}
+    out["st2_prior_only"] = {"logloss": metrics.st2_score(dev, dev["target_language"].map(p2).fillna(ov))}
+    out["st2_half"] = {"logloss": metrics.st2_score(dev, np.full(len(dev), 0.5))}
+    out["st2_blend_official_port"] = dev_st2(w, {"model": "blend"})
+    return out
+
+
+def starter_st1(w):
+    """Starter-kit ST1: one global char-TF-IDF LinearSVC (balanced), +CLIP for multimodal, on official dev."""
+    from scipy.sparse import csr_matrix, hstack
+    from sklearn.feature_extraction.text import TfidfVectorizer
+    from sklearn.svm import LinearSVC
+    tr = w.rows1[w.rows1["split"] == "train"]
+    inp = dev_st1_inputs(w)
+    emb = w.emb("b32", inp["image_name"])
+    vec = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4), max_features=100_000).fit(tr["caption"])
+    img = lambda names: csr_matrix([2 * emb[i] for i in names])
+    text = LinearSVC(class_weight="balanced").fit(vec.transform(tr["caption"]), tr["emotion"])
+    mm = LinearSVC(class_weight="balanced").fit(hstack([vec.transform(tr["caption"]), img(tr["image_name"])]).tocsr(), tr["emotion"])
+    return score_st1_dev(inp, text.predict(vec.transform(inp["caption"])),
+                         mm.predict(hstack([vec.transform(inp["caption"]), img(inp["image_name"])]).tocsr()))

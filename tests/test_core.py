@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from artemotion import cv, metrics, st2, submission
+from artemotion import cv, experiments, metrics, st1, st2, st3, submission
 
 
 class MetricsTest(unittest.TestCase):
@@ -53,6 +53,29 @@ class St2Test(unittest.TestCase):
         t = st2.make_triples(sh, 0)
         self.assertFalse((t["source_language"] == t["target_language"]).any())
         self.assertTrue(len(t) > 0)
+
+
+class ModelsTest(unittest.TestCase):
+    def test_logit_adjustment_shifts_towards_rare_class(self):
+        logp = np.log(np.array([[0.6, 0.4]]))
+        prior = np.log(np.array([0.9, 0.1]))
+        self.assertEqual(st1.adjust(logp, prior, 0.0).tolist(), [0])
+        self.assertEqual(st1.adjust(logp, prior, 1.0).tolist(), [1])
+
+    def test_wrong_images_never_own_painting(self):
+        t = pd.DataFrame({"painting": list("abcabcd")})
+        img = pd.Series({p: p.upper() for p in "abcd"})
+        for seed in range(5):
+            w = experiments.wrong_images(t, img, seed)
+            self.assertTrue(all(x != p.upper() for x, p in zip(w, t["painting"])))
+
+    def test_ridge2_learns_a_language_specific_signal(self):
+        rng = np.random.default_rng(0)
+        X = rng.normal(size=(400, 4))
+        langs = np.array(["A", "B"] * 200)
+        y = 0.5 + 0.1 * np.where(langs == "A", X[:, 0], -X[:, 0])
+        m = st3.Ridge2(0.1, 0.1).fit(X, langs, y, np.full(400, 5))
+        self.assertLess(np.abs(m.predict(X, langs.tolist()) - np.clip(y, 0.02, 0.98)).max(), 0.05)
 
 
 class SubmissionTest(unittest.TestCase):

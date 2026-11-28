@@ -1,0 +1,8 @@
+{
+  "id": "C0_floor",
+  "note": "Selected by repeated grouped CV (train split, seeds 42/123/2024); official dev is a second check only.",
+  "st3": {"model": "ridge", "emb": "cat", "lam_shared": 10, "lam_lang": 10},
+  "st2": {"model": "shrink", "C": 1.0},
+  "st1_text": {"C": 3.0, "scale": 0, "tau": 0.5},
+  "st1_mm": {"C": 3.0, "scale": 1.0, "tau": 0.5}
+}
