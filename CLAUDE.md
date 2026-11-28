@@ -10,7 +10,7 @@ System for SemEval-2027 Task 12: ArtEmotion-28 (https://github.com/artemotion-28
 ## Hard rules
 - Never commit `.env`, tokens, webhook URLs, result zips, or task data (repo is public; data licenses may forbid it).
 - Do not create a release, launch a Kaggle session, or submit to the task platform without asking.
-- Do not change metrics or criteria after a run: record it in `DEVIATIONS.md` with reason and date.
+- Do not change the frozen evaluation protocol in `PROTOCOL.md` after seeing results without an entry in its change log. One card per cycle in `cycles.md`, one row per run in `runs.csv`. Never use a leaderboard as a dev set.
 - Do not put this repo's URL or author names in a double-blind submission before camera-ready.
 
 ## Conventions
