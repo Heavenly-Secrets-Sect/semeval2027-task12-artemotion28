@@ -1,0 +1,8 @@
+pandas
+numpy
+scipy
+scikit-learn
+joblib
+pillow
+torch
+transformers>=4.46

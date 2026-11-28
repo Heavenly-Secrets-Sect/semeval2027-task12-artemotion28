@@ -8,3 +8,4 @@ runs_inbox/
 .DS_Store
 # task data is never committed (licenses; the repo is public so Kaggle can clone it)
 /data/
+outputs/
