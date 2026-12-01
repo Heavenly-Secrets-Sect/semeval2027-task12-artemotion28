@@ -11,7 +11,7 @@ At the end of every session update `STATUS.md` (phase, latest numbers, next step
 This repo is public: never write private information (accounts, teammates, scholarship, credentials) in any file.
 
 ## Commands
-- Test: `python -m pytest -q`
+- Test: `PYTHONPATH=src python3 -m unittest discover -s tests -q`
 - Run on Kaggle: publish a release; see `kaggle-run.yml` (round dispatched by the message-talisman bot). Pre-release = dry run.
 - Download result zips into `runs_inbox/`: see KB note `70_Van-hanh/kaggle-tai-ket-qua.md`.
 
