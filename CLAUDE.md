@@ -8,7 +8,7 @@ Read these first (imported below): the task facts and current state, then the fr
 @PROTOCOL.md
 Then read the latest card in `cycles.md`; `RESEARCH.md` holds the researched facts, prior work and candidate methods (read it when planning a cycle). Knowledge-base note: `knowledge-base/20_Nghien-cuu/semeval2027/semeval2027-task12-artemotion28.md`.
 At the end of every session update `STATUS.md` (phase, latest numbers, next step, open questions) and, when a cycle ends, add a card to `cycles.md` and rows to `runs.csv`.
-This repo is public: never write private information (accounts, teammates, scholarship, credentials) in any file.
+This repo is public: never write private information (accounts, teammates, credentials, personal plans) in any file.
 
 ## Commands
 - Test: `PYTHONPATH=src python3 -m unittest discover -s tests -q`
