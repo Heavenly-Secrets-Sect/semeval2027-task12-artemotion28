@@ -34,6 +34,8 @@ def embed(names, model_name=B32, batch=32):
             imgs = [Image.open(root() / "images" / n).convert("RGB") for n in todo[i:i + batch]]
             with torch.no_grad():
                 f = model.get_image_features(**proc(images=imgs, return_tensors="pt").to(dev))
+            if not torch.is_tensor(f):  # newer transformers can return an output object
+                f = getattr(f, "image_embeds", None) if getattr(f, "image_embeds", None) is not None else f.pooler_output
             f = torch.nn.functional.normalize(f.float(), dim=-1).cpu().numpy()
             have.update(zip(todo[i:i + batch], f))
         keys = sorted(have)
