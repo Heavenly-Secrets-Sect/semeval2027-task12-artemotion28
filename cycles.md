@@ -22,3 +22,11 @@ Result (CV mean±SD over seeds | official dev | official baseline, dev):
 Why: ST2 gain comes from using all revealed languages as anomalies against language priors. ST3 gain over the official LR is CV-only (+0.0067) and absent on dev. ST1 multimodal changes labels with the image (F1 drops 0.046 with wrong images) but adds almost nothing over text: unexplained.
 Decision: continue -> next H: fine-tuned XLM-R+image beats the TF-IDF floor on grouped CV (ST1), and L/14+B/32 features plus a painting-level paired bootstrap confirm the ST3 gain.
 Needs user: none
+
+## C1 · 2026-12-03 · release pending (night round, stage c1_night, 2 sessions)
+H: fine-tuned XLM-R (language-conditioned head) beats the 0.5514 TF-IDF floor on 5-fold grouped CV by more than 1 seed SD, and adding a frozen CLIP image branch with language-conditioned FiLM fusion beats the 0.5532 multimodal floor while passing the decoy gate. | kill if: fine-tuned XLM-R text-only (base, tau 0.5) does not beat 0.5514 by more than 1 seed SD (SD over seeds 42/123/2024, never below the floor SD 0.0003) on grouped CV -> park fine-tuning, keep the floors and do the ST3 painting-level bootstrap.
+Run: ST1 only; arms text_base, mm_base (xlm-roberta-base, 3 epochs, bs 64, lr 3e-5, max_len 64, fp16), text_large (xlm-roberta-large, seed 42 only, gradient checkpointing, budget-gated, skipped if the kill check fires); 5-fold grouped CV by painting on train, seeds 42/123/2024 (same folds as C0); per-language logit adjustment with the fit-set prior, tau frozen at 0.5 (all taus logged); then final fits on train (dev second check) and, once phase_inputs/test exists, train+val; candidate ST1 zip (both runs) built in session 2. ST2/ST3 stay at the C0 floors (not run).
+Plan: session 1 = text_base CV (15 jobs over 2 GPUs) + kill check + final text fits + text_large; session 2 = mm_base CV + final mm and text fits + candidate zip. Planned wall time about 3-4 h per session (unmeasured), about 7 session-h in total (about 14 T4-GPU-h); each session has a smoke gate and respects BUDGET_HOURS=8.
+Result: pending
+Decision: pending
+Needs user: Codabench submission limits, tie-break and LLM/extra-data rules are still unverified (see STATUS.md).

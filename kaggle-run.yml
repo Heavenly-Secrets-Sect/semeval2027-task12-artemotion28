@@ -1,8 +1,10 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
+# Night round C1 (2026-12-03): session 1 = text-only XLM-R, session 2 = text + frozen CLIP fusion. Each starts with a smoke gate.
 notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 1
+sessions: 2
 accelerator: gpu       # 2 x Tesla T4
 internet: true         # needed to clone the repo, pip and download models/datasets
-budget_hours: 2        # raise per stage once the smoke run passes
+budget_hours: 8
+est_hours: 4           # per session, wall clock on 2 x T4 (unmeasured; the pipeline has never run on Kaggle)
 setup: ""
-run: "STAGE=smoke bash run_kaggle.sh {session}"
+run: "STAGE=c1_night bash run_kaggle.sh {session}"

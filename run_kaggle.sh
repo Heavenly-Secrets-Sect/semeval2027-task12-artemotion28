@@ -7,9 +7,20 @@ STAGE="${STAGE:-smoke}"
 OUT="${CI_OUTPUT_DIR:-/kaggle/working}"
 WORK="${CI_WORK_DIR:-/kaggle/temp/work}"
 mkdir -p "$OUT" "$WORK"
+export SESSION_T0="$(date +%s)"
+export BUDGET_HOURS="${BUDGET_HOURS:-8}"
+# Everything below is logged into the zip; on any non-zero exit the whole work dir is zipped as *_FAILED.zip.
+exec > >(tee -a "$WORK/session.log") 2>&1
+on_exit() {
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAILED rc=$rc stage=$STAGE session=$SESSION" | tee -a "$WORK/session.log" || true
+    ( cd "$WORK" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . ) || true
+  fi
+}
+trap on_exit EXIT
 
 nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
-
 case "$STAGE" in
   smoke)
     nvidia-smi > "$WORK/gpu.txt"
@@ -27,9 +38,58 @@ case "$STAGE" in
         --config "$ROOT/configs/C0_floor.json" --phase dev --out "$PACK"
     fi
     ;;
+  c1_night)
+    # C1: fine-tuned XLM-R for ST1. Session 1 = text-only (+ kill check, large arm), session 2 = multimodal.
+    ROOT="$(cd "$(dirname "$0")" && pwd)"
+    TASK="${ARTEMOTION_DATA:-/kaggle/temp/task-repo}"
+    PACK="$WORK/c1"
+    mkdir -p "$PACK"
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    pip install -q -r "$ROOT/requirements.txt" || echo "WARN pip requirements failed"
+    pip install -q sentencepiece protobuf || echo "WARN sentencepiece install failed"
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false
+    NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2
+    ft() { python3 -m artemotion.ft "$@"; }
+    # run an ft stage on every GPU in parallel (round-robin job shards); a failed worker is not fatal
+    par() {
+      local pids=() g rc=0
+      for ((g=0; g<NG; g++)); do
+        CUDA_VISIBLE_DEVICES=$g python3 -m artemotion.ft "$@" --out "$PACK" --worker "$g" --workers "$NG" & pids+=($!)
+      done
+      for p in "${pids[@]}"; do wait "$p" || rc=1; done
+      [ "$rc" -eq 0 ] || echo "WARN a worker exited non-zero: $*"
+      return 0
+    }
+    # smoke gate: fails the session (non-zero) within minutes if anything is broken
+    CUDA_VISIBLE_DEVICES=0 ft smoke --out "$PACK"
+    case "$SESSION" in
+      1)
+        par cv --arm text_base
+        ft report --out "$PACK"
+        if grep -q '"KILL' "$PACK/report_cv.json"; then
+          echo "kill criterion hit: skipping large arm and final fits"
+        else
+          par final --arm text_base
+          par cv --arm text_large
+          ft report --out "$PACK"
+        fi
+        ;;
+      2)
+        par cv --arm mm_base
+        ft report --out "$PACK"
+        par final --arm mm_base
+        par final --arm text_base
+        ft zip --out "$PACK" --phase dev || echo "WARN dev zip step failed"
+        ft zip --out "$PACK" --phase test || true
+        ft report --out "$PACK"
+        ;;
+      *) echo "c1_night has sessions 1 and 2" >&2; exit 4 ;;
+    esac
+    ;;
   *)
     echo "unknown STAGE=$STAGE" >&2; exit 3 ;;
 esac
 
-( cd "${PACK:-$WORK}" && zip -qr "$OUT/${STAGE}_s${SESSION}.zip" . )
+# Zip: the stage output dir if there is one, else the work dir (smoke). Never the task data or caches.
+( cd "${PACK:-$WORK}" && cp "$WORK/session.log" ./session.log 2>/dev/null; zip -qr "$OUT/${STAGE}_s${SESSION}.zip" . )
 ls -l "$OUT"

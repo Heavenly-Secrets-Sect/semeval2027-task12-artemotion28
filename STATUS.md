@@ -1,5 +1,5 @@
 # STATUS: semeval2027-task12-artemotion28
-Last updated: 2026-12-02. Update this file at the end of every working session. Research details: RESEARCH.md.
+Last updated: 2026-12-03. Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
 - SemEval-2027 Task 12: ArtEmotion-28: https://github.com/artemotion-28/artemotion-28
@@ -15,7 +15,10 @@ Last updated: 2026-12-02. Update this file at the end of every working session. 
 - Numbers: C0 grouped CV (5-fold by painting, 3 seeds) | dev: ST1 text F1 .5514 | .5592 (official baseline .550); ST1 multimodal .5532 | .5645 (official .535); ST2 log loss .6602 | .7267 (official .795); ST3 contrast .4422 | .4488 (official .448). Decoy check on dev: 684 vs 391 (p=1.6e-19).
 
 ## Next step
-- Read the Codabench pages before freezing PROTOCOL.md. C1 (stage ft, ~3 GPU-h): XLM-R + frozen CLIP image branch with language-conditioned fusion vs the 0.5514 TF-IDF floor. Zero-GPU: painting-level bootstrap of the ST3 gain. Freeze ST3 before 16 Jan.
+- C1 night round is PREPARED, not run (stage `c1_night`, 2 Kaggle sessions, kaggle-run.yml set; the Kaggle pipeline has never run, so each session starts with a smoke gate). Session 1: text-only XLM-R CV + kill check; session 2: text + frozen CLIP fusion CV + candidate dev ST1 zip. Release only after an independent check. Code: src/artemotion/ft.py, tests/test_ft.py.
+- After the results: ingest report_cv.json into runs.csv and the C1 card; if the kill criterion fires, park fine-tuning and do the zero-GPU painting-level bootstrap of the ST3 gain. Freeze ST3 before 16 Jan.
+- ST2/ST3 stay at the C0 floors (a fine-tuned encoder for them was judged not cheap enough for this round).
 
-## Open questions and unverified items
-- Submission limits, tie-break, LLM/extra-data rules (Codabench not read); the one team account to register.
+## Open questions and unverified items (for the user, from Codabench 18466/18467/18468)
+- **Unverified**, please read and tell me: (1) maximum submissions per day and in total, in development and in evaluation, per subtask; (2) tie-break rule; (3) is using pretrained LLMs/VLMs, extra data (other emotion corpora, translation models) allowed, and must it be declared; (4) ST3 exact deadline and whether the ST3 test file appears before 10 Jan; (5) is the ST1 multimodal run excluded from ranking if the decoy gate fails; (6) the one team account to register.
+- PROTOCOL.md final-submission rules are not frozen beyond what is already there.
