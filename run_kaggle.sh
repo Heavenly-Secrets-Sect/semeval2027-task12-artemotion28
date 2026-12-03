@@ -86,6 +86,30 @@ case "$STAGE" in
       *) echo "c1_night has sessions 1 and 2" >&2; exit 4 ;;
     esac
     ;;
+  c2_night)
+    # C2: corrected XLM-R fine-tune (lr 1e-5 / 2e-5, 2 epochs, inner-validation early stopping) + blend with the floor.
+    # ONE session; the kill rule is computed inside the session from its own CV (decisions.json), no cross-session state.
+    [ "$SESSION" = "1" ] || { echo "c2_night has one session" >&2; exit 4; }
+    ROOT="$(cd "$(dirname "$0")" && pwd)"
+    TASK="${ARTEMOTION_DATA:-/kaggle/temp/task-repo}"
+    PACK="$WORK/c2"
+    mkdir -p "$PACK"
+    export BUDGET_HOURS="$(python3 -c "import os;print(min(float(os.environ.get('BUDGET_HOURS','8')),7.5))")"
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    pip install -q -r "$ROOT/requirements.txt" || echo "WARN pip requirements failed"
+    pip install -q sentencepiece protobuf || echo "WARN sentencepiece install failed"
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false
+    NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2
+    export NUM_GPUS="$NG"
+    # smoke gate (C1 gate + C2 loop + one real floor fit); fails the session within minutes. Also builds the CLIP table.
+    CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c2 smoke --out "$PACK"
+    # floor OOF log-probs on the CPU in the background (needed for the blend); never fatal, always leaves floor.done
+    ( timeout 12600 nice -n 10 python3 -m artemotion.c2 floor --out "$PACK" --jobs 2 || echo "WARN floor OOF failed"; touch "$PACK/floor.done" ) &
+    python3 -m artemotion.c2 night --out "$PACK"
+    wait || true
+    python3 -m artemotion.c2 report --out "$PACK" || echo "WARN final report failed"
+    cat "$PACK/KILL_VERDICT.txt" || true
+    ;;
   *)
     echo "unknown STAGE=$STAGE" >&2; exit 3 ;;
 esac
