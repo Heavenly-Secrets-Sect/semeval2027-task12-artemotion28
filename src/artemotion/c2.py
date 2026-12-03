@@ -88,8 +88,23 @@ def pending_jobs(out, arms, seeds, k=ft.K_FOLDS):
     return jobs
 
 
-def pilot_decision(f1, floor, blend_gain=None, tol=PILOT_TOL, min_blend=PILOT_MIN_BLEND):
-    """Does an arm continue past its seed-42 pilot? f1 None = pilot incomplete -> stop (cannot judge)."""
+def retry_failed(out, arms, seeds, k=ft.K_FOLDS):
+    """Drop the .failed markers of these (arm, seed) CV jobs so run_phase tries them once more; returns how many were cleared."""
+    n = 0
+    for s in seeds:
+        for f in range(k):
+            for a in arms:
+                m = cvdir(out, a) / f"s{s}_f{f}.failed"
+                if m.exists():
+                    m.unlink()
+                    n += 1
+    return n
+
+
+def pilot_decision(f1, floor, blend_gain=None, tol=PILOT_TOL, min_blend=PILOT_MIN_BLEND, floor_ready=True):
+    """Does an arm continue past its seed-42 pilot? f1 None = pilot incomplete -> stop (cannot judge).
+    floor_ready False: the blend gain cannot be computed, so an arm that fails only the gap test is NOT ruled out
+    (c1-night-001 lost an arm to 'text_base missing'); the final in-session verdict still judges it on all seeds."""
     if f1 is None:
         return {"continue": False, "reason": "pilot incomplete (failed or out of budget)"}
     gap = f1 - floor
@@ -98,6 +113,9 @@ def pilot_decision(f1, floor, blend_gain=None, tol=PILOT_TOL, min_blend=PILOT_MI
     if blend_gain is not None and blend_gain > min_blend:
         return {"continue": True, "reason": f"gap {gap:+.4f} too large but blend gain {blend_gain:+.4f} > {min_blend}",
                 "gap": gap, "blend_gain": blend_gain}
+    if not floor_ready:
+        return {"continue": True, "reason": f"seed-42 gap {gap:+.4f} < -{tol} but the floor OOF is not ready: cannot judge the blend, keep the arm",
+                "gap": gap, "blend_gain": None}
     return {"continue": False, "reason": f"seed-42 gap {gap:+.4f} < -{tol} and no blend gain "
             f"({'n/a' if blend_gain is None else f'{blend_gain:+.4f}'}): arm ruled out in-session",
             "gap": gap, "blend_gain": blend_gain}
@@ -483,7 +501,7 @@ def pilot(out, arm, tr, floor_ready):
         b = blend_seed(out, arm, fam, 42, tr)
         if b is not None:
             gain = b["nested_f1"] - b["f1_floor"]
-    return pilot_decision(f1, FLOORS[fam], gain) | {"f1_seed42": f1}
+    return pilot_decision(f1, FLOORS[fam], gain, floor_ready=floor_ready) | {"f1_seed42": f1}
 
 
 def cmd_night(a):
@@ -496,6 +514,10 @@ def cmd_night(a):
     _log(out, f"night start; budget {ft._budget_h()} h, {ng} GPUs")
     # phase A: seed-42 pilot of both primary arms
     run_phase(out, PRIMARY, (42,), ng)
+    cleared = retry_failed(out, PRIMARY, (42,))   # a failed fold would stop its arm in the pilot: try each once more
+    if cleared:
+        _log(out, f"retrying {cleared} failed seed-42 fold(s) once")
+        run_phase(out, PRIMARY, (42,), ng)
     floor_ready = wait_floor(out, (42,), ("text", "mm"), 45 * 60)
     dec = {arm: pilot(out, arm, tr, floor_ready) for arm in PRIMARY}
     for arm, d in dec.items():

@@ -52,3 +52,5 @@ Result: pending (stage not run). Variants counted: floor-OOF blend, text_lr1e-5,
 Why: C1 left the underperformance of fine-tuned XLM-R unexplained; C2 logs held-out loss per epoch to separate over-fitting from under-fitting, and tests whether the fine-tune adds information to the floor even if it is weaker.
 Decision: pending.
 Needs user: (1) OK to release c2_night (1 session, about 11 T4-GPU-h); (2) OK to run the floor OOF locally (CPU, about 10 min) so that the blend number exists before spending GPU; (3) Codabench limits and LLM/extra-data rules are still unverified; ST3 closes 16 Jan 23:59 UTC (check 18468).
+
+Note (checker, 2026-12-03): the ST3 p-value above (0.0005) is descriptive only: the ridge 10/10 setting was picked on the same CV folds in C0, and the blend weight is chosen on rows from models trained on the held-out fold's paintings (mildly optimistic). Say so in the paper.

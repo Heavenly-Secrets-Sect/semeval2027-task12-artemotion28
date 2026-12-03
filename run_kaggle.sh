@@ -104,7 +104,7 @@ case "$STAGE" in
     # smoke gate (C1 gate + C2 loop + one real floor fit); fails the session within minutes. Also builds the CLIP table.
     CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c2 smoke --out "$PACK"
     # floor OOF log-probs on the CPU in the background (needed for the blend); never fatal, always leaves floor.done
-    ( timeout 12600 nice -n 10 python3 -m artemotion.c2 floor --out "$PACK" --jobs 2 || echo "WARN floor OOF failed"; touch "$PACK/floor.done" ) &
+    ( OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 12600 nice -n 10 python3 -m artemotion.c2 floor --out "$PACK" --jobs 2 || echo "WARN floor OOF failed"; touch "$PACK/floor.done" ) &
     python3 -m artemotion.c2 night --out "$PACK"
     wait || true
     python3 -m artemotion.c2 report --out "$PACK" || echo "WARN final report failed"
