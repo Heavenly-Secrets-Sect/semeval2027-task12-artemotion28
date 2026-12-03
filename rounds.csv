@@ -3,3 +3,9 @@ c1-night-001,40efbea,c1,1,1,1,c1_night,BI1,done,0,3.35,2026-12-02T17:50Z,2026-12
 c1-night-001,40efbea,c1,1,2,1,c1_night,KIRZEA,done,0,5.66,2026-12-02T17:50Z,2026-12-03T00:50Z,,c1_night_s2.zip,launched via workflow_dispatch (bot saw no release)
 c2-night-001,1b4df5c,c2,1,1,1,c2_night,BI4,failed,1,0.02,2026-12-03T03:38Z,2026-12-03T03:55Z,TRACEBACK,c2_night_s1_FAILED.zip,launched via workflow_dispatch (bot saw no release)
 c2-r2,afaa4a8,c2,2,1,1,,BIN1,cancelled,,8.34,2026-12-03T05:20Z,2026-12-03T13:40Z,,,
+c2-r3,850bd0f,c2,3,1,1,,BI9,running,,0.14,2026-12-03T15:41Z,,,,
+c2-r3,850bd0f,c2,3,2,2,,BI1,running,,0.14,2026-12-03T15:41Z,,,,
+c3-r1,358b657,c3,1,3,2,,KIRZEA,running,,0.12,2026-12-03T15:43Z,,,,
+c3-r1,358b657,c3,1,4,1,,KIETNT,running,,0.12,2026-12-03T15:43Z,,,,
+c3-r1,358b657,c3,1,5,2,,BIN1,running,,0.12,2026-12-03T15:43Z,,,,
+c3-r1,358b657,c3,1,6,1,,ZERNEAS,running,,0.12,2026-12-03T15:43Z,,,,
