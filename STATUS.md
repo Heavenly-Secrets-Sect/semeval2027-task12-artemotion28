@@ -25,3 +25,6 @@ Last updated: 2026-12-03 (C1 ingested; C2 prepared, not released). Update this f
 ## Open questions and unverified items (for the user, from Codabench 18466/18467/18468)
 - **Unverified**, please read and tell me: (1) maximum submissions per day and in total, in development and in evaluation, per subtask; (2) tie-break rule; (3) is using pretrained LLMs/VLMs, extra data (other emotion corpora, translation models) allowed, and must it be declared; (4) ST3 exact deadline and whether the ST3 test file appears before 10 Jan; (5) is the ST1 multimodal run excluded from ranking if the decoy gate fails; (6) the one team account to register.
 - PROTOCOL.md final-submission rules are not frozen beyond what is already there.
+
+## c2-night-001 failed at the smoke gate (2026-12-03)
+The mm smoke arm died after 89 s in `wrong_images` (`rng.integers(1, 1)`: the smoke test slice held a single painting). Text arm and the C1 gate had passed. Fixed: the smoke slice now takes 6 rows from each of 2 paintings, and `wrong_images` raises a clear error for fewer than 2 paintings (unit test added). Needs a new commit + release to rerun; nothing else was run, so no cycle numbers are affected.

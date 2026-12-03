@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from . import blend, cv, data, ft, st1
 
@@ -557,7 +558,10 @@ def cmd_smoke(a):
     for arm in ("text_lr1e-5", "mm_lr1e-5"):
         run = ft.Runner(arm, w)
         run.cfg = dict(run.cfg, bs=8)
-        small, val, test = sample.head(24), sample.iloc[24:36], sample.iloc[36:48]
+        small, val = sample.head(24), sample.iloc[24:36]
+        # the wrong-image decoy needs at least two different paintings in the test slice (c2-night-001 died here: the slice held one painting)
+        tp = tr["painting"].unique()
+        test = pd.concat([tr[tr["painting"] == p].head(6) for p in tp[:2]]).reset_index(drop=True)
         wrong = ex.wrong_images(test, w.image, 42) if run.cfg["mm"] else None
         hist, net, _ = train_eval(run, small, {"val": val, "test": test}, 42, out, wrong)
         assert len(hist) == 2 and all(np.isfinite(h["logp"]["test"]).all() and h["logp"]["test"].shape == (12, 8) for h in hist)

@@ -165,3 +165,17 @@ class ReportTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_wrong_images_needs_two_paintings_and_never_returns_the_own_image():
+    import pandas as pd
+    from artemotion import experiments as ex
+    one = pd.DataFrame({"painting": ["a"] * 4})
+    try:
+        ex.wrong_images(one, lambda p: p, 42)
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "at least 2" in str(e)
+    two = pd.DataFrame({"painting": ["a"] * 3 + ["b"] * 3})
+    out = ex.wrong_images(two, lambda p: p, 42)
+    assert all(o != p for o, p in zip(out, two["painting"]))

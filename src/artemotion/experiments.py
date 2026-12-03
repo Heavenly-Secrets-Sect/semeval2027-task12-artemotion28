@@ -118,6 +118,8 @@ def dev_st2(w, spec, seeds=data.SEEDS):
 def wrong_images(test, image_of, seed):
     """For each row, the image of a different painting (cyclic shift of a shuffled painting list)."""
     ps = np.array(sorted(test["painting"].unique()))
+    if len(ps) < 2:
+        raise ValueError(f"wrong_images needs at least 2 different paintings, got {len(ps)}")
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(ps))
     shift = int(rng.integers(1, len(ps)))
