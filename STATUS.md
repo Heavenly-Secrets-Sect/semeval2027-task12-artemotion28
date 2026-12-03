@@ -1,5 +1,5 @@
 # STATUS: semeval2027-task12-artemotion28
-Last updated: 2026-12-03 (C1 ingested; C2 prepared, not released). Update this file at the end of every working session. Research details: RESEARCH.md.
+Last updated: 2026-12-03 (C1 ingested; c2-r2 CANCELLED by the Kaggle timeout with no output, fix list below). Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
 - SemEval-2027 Task 12: ArtEmotion-28: https://github.com/artemotion-28/artemotion-28
@@ -28,3 +28,11 @@ Last updated: 2026-12-03 (C1 ingested; C2 prepared, not released). Update this f
 
 ## c2-night-001 failed at the smoke gate (2026-12-03)
 The mm smoke arm died after 89 s in `wrong_images` (`rng.integers(1, 1)`: the smoke test slice held a single painting). Text arm and the C1 gate had passed. Fixed: the smoke slice now takes 6 rows from each of 2 paintings, and `wrong_images` raises a clear error for fewer than 2 paintings (unit test added). Needs a new commit + release to rerun; nothing else was run, so no cycle numbers are affected.
+
+## c2-r2 cancelled by the Kaggle timeout, no output (2026-12-03)
+Round c2-r2 (commit afaa4a8, stage c2_night, 1 session, budget_hours 7.5 -> Kaggle sessionTimeoutSeconds = 7.5 h + 1800 s = 8.0 h, bot kaggle-round.js:71) shows CANCELLED after 8.34 h. `fetch-results.mjs afaa4a8 --list`: s1 v1 cancelled, no output files. No numbers, no pilot decisions, no session.log: everything lived in /kaggle/temp/work and is zipped only at the end (run_kaggle.sh:118); the EXIT trap (run_kaggle.sh:14-21) zips only on a non-zero exit, and a Kaggle kill runs no trap. The exact stall point cannot be seen. The cause is in the design: the 7.5 h budget only decides when a new job may start. Nothing sets an absolute deadline, and 0.5 h between the budget and the Kaggle limit was the only safety margin:
+- `ft.can_start` (ft.py:56-59; c2.py:294) is checked only between jobs. Its time estimate is 1.2 x the longest *successful* job (c2.py:151-158, read from cv/*/*.json); a failed job records no `secs` (c2.py:271-274), so if jobs fail late the estimate stays 0 and jobs keep starting until 6.9 h.
+- No time limit on a job (train_eval c2.py:195-232), on a GPU worker (`p.wait()` c2.py:479-480), on the night process, or on the second report (run_kaggle.sh:110). A hung worker stalls the session indefinitely.
+- `wait_floor` blocks the GPUs for up to 45 min (c2.py:522); the floor job has its own 3.5 h timeout (run_kaggle.sh:107) and `wait` (run_kaggle.sh:109) waits for it.
+- SESSION_T0 is set in run_kaggle.sh:10, after Kaggle boot and the launcher clone, so the script's clock starts later than Kaggle's timer.
+Fix list for the builder (no code changed here): see cycles.md C2, round 2. Needs a new commit + release; C2 Result stays pending.
