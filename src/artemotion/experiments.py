@@ -20,15 +20,18 @@ class World:
         self._emb = {}
 
     def emb(self, kind, extra=()):
-        """Frozen CLIP features: 'b32', 'l14' or 'cat' (both, unit-scaled), covering train/val and `extra` images."""
+        """Frozen image features covering train/val and `extra` images: 'b32', 'l14', 'siglip' (multilingual SigLIP),
+        'cat' (b32 + l14) or 'cat3' (b32 + l14 + siglip); concatenations are unit-scaled."""
         names = sorted(set(self.image.unique()) | set(extra))
         if kind not in self._emb or not set(names) <= set(self._emb[kind]):
-            b = clipfeat.embed(names)
-            if kind == "b32":
-                self._emb[kind] = b
+            if kind in ("b32", "l14", "siglip"):
+                model = {"b32": clipfeat.B32, "l14": clipfeat.L14, "siglip": clipfeat.SIGLIP}[kind]
+                self._emb[kind] = clipfeat.embed(names, model)
+            elif kind in ("cat", "cat3"):
+                parts = [self.emb(k, extra) for k in (("b32", "l14") if kind == "cat" else ("b32", "l14", "siglip"))]
+                self._emb[kind] = {n: np.concatenate([p[n] for p in parts]) / np.sqrt(len(parts)) for n in names}
             else:
-                big = clipfeat.embed(names, clipfeat.L14)
-                self._emb[kind] = big if kind == "l14" else {n: np.r_[b[n], big[n]] / np.sqrt(2) for n in names}
+                raise KeyError(f"unknown image feature kind {kind}")
         return self._emb[kind]
 
     def train_val(self, frame):
@@ -72,7 +75,16 @@ def predict_st3(w, spec, phase):
 
 # ---------------------------------------------------------------- ST2
 def st2_model(spec):
-    return st2.Blend() if spec["model"] == "blend" else st2.Shrink(spec.get("C", 1.0), spec.get("slope", False))
+    m = spec["model"]
+    if m == "blend":
+        return st2.Blend()
+    if m == "shrink_n":      # c3-r1 exploratory: annotator-aware (inferred source annotator counts)
+        return st2.ShrinkRich(spec.get("C", 1.0), sim=False, kappa=spec.get("kappa", 10.0))
+    if m == "shrink_sim":    # c3-r1 exploratory: + language-similarity-weighted revealed anomaly
+        return st2.ShrinkRich(spec.get("C", 1.0), sim=True, kappa=spec.get("kappa", 10.0))
+    if m == "gbm":           # c3-r1 exploratory: boosted trees on the same features
+        return st2.GBMShrink(sim=True, kappa=spec.get("kappa", 10.0))
+    return st2.Shrink(spec.get("C", 1.0), spec.get("slope", False))
 
 
 def st2_train_triples(shares, seed, draws=3):

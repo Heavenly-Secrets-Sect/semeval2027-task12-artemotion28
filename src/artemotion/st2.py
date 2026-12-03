@@ -85,3 +85,134 @@ class Blend:
 
     def predict(self, tr):
         return self.w * tr["source_p"] + (1 - self.w) * tr["target_language"].map(self.prior).fillna(self.overall)
+
+
+# ---------------------------------------------------------------- c3-r1 (session 6) variants, EXPLORATORY
+def infer_n(p, n_min=5, n_max=60, tol=1e-4):
+    """Smallest annotator count n in [n_min, n_max] with p*n within tol of an integer: the reduced denominator of a
+    share given as k/n rounded to 6 decimals (a lower bound of the true count; n_max when nothing fits)."""
+    p = np.asarray(p, float)
+    out = np.full(len(p), n_max, dtype=float)
+    todo = np.ones(len(p), bool)
+    for n in range(n_min, n_max + 1):
+        hit = todo & (np.abs(p * n - np.round(p * n)) < tol)
+        out[hit] = n
+        todo &= ~hit
+        if not todo.any():
+            break
+    return out
+
+
+def anomaly_corr(shares, prior, min_common=20):
+    """(languages, R): Pearson correlation of per-painting anomalies (p - language prior) between language pairs,
+    over paintings annotated in both (0 when fewer than min_common); diagonal 1."""
+    a = shares.assign(a=shares["p"] - shares["language"].map(prior))
+    m = a.pivot_table(index="painting", columns="language", values="a")
+    langs = list(m.columns)
+    R = np.eye(len(langs))
+    vals = m.to_numpy()
+    for i in range(len(langs)):
+        for j in range(i + 1, len(langs)):
+            ok = ~np.isnan(vals[:, i]) & ~np.isnan(vals[:, j])
+            if ok.sum() >= min_common:
+                r = np.corrcoef(vals[ok, i], vals[ok, j])[0, 1]
+                R[i, j] = R[j, i] = 0.0 if np.isnan(r) else r
+    return langs, R
+
+
+def rich_features(tr, prior, overall, targets, kappa=10.0, R=None, R_langs=None):
+    """Annotator-aware row features (columns documented in FEATURE_NAMES):
+    target one-hot, source anomaly, reliability-weighted source anomaly (n/(n+kappa) with n inferred from the share),
+    mean anomaly of the revealed set, n-weighted mean anomaly of the revealed set, log of the inferred source n,
+    number of revealed languages and, when R is given, the target-specific similarity-weighted revealed anomaly."""
+    key = "pid" if "pid" in tr else "painting"
+    src_prior = tr["source_language"].map(prior).fillna(overall).to_numpy()
+    anom = tr["source_p"].to_numpy() - src_prior
+    n_src = infer_n(tr["source_p"].to_numpy())
+    rel = n_src / (n_src + kappa)
+    rev = tr.assign(a=anom, n=n_src).drop_duplicates([key, "source_language"])
+    g = rev.groupby(key)
+    mean_a = tr[key].map(g["a"].mean()).to_numpy()
+    wsum = rev.assign(an=rev["a"] * rev["n"]).groupby(key)["an"].sum() / g["n"].sum()
+    mean_an = tr[key].map(wsum).to_numpy()
+    n_rev = tr[key].map(g.size()).to_numpy().astype(float)
+    oh = np.zeros((len(tr), len(targets)))
+    idx = {t: i for i, t in enumerate(targets)}
+    for r, t in enumerate(tr["target_language"]):
+        if t in idx:
+            oh[r, idx[t]] = 1
+    cols = [oh, anom[:, None], (anom * rel)[:, None], mean_a[:, None], mean_an[:, None], np.log(n_src)[:, None],
+            np.log(n_rev)[:, None]]
+    if R is not None:
+        cols.append(similarity_anomaly(tr, rev, key, R, R_langs)[:, None])
+    return np.hstack(cols)
+
+
+def similarity_anomaly(tr, rev, key, R, R_langs, eps=1e-6):
+    """For each row: sum_s max(R[target, s], 0) * a_s / sum_s max(R[target, s], 0) over the revealed set s of its draw."""
+    li = {l: i for i, l in enumerate(R_langs)}
+    Rp = np.maximum(R, 0)
+    by_key = {k: (np.array([li.get(l, -1) for l in g["source_language"]]), g["a"].to_numpy())
+              for k, g in rev.groupby(key)}
+    out = np.zeros(len(tr))
+    keys, tgts = tr[key].to_numpy(), tr["target_language"].map(li).fillna(-1).astype(int).to_numpy()
+    cache = {}
+    for r in range(len(tr)):
+        ck = (keys[r], tgts[r])
+        if ck not in cache:
+            s_idx, a = by_key[keys[r]]
+            if tgts[r] < 0:
+                cache[ck] = float(a.mean())
+            else:
+                wts = np.where(s_idx >= 0, Rp[tgts[r], np.maximum(s_idx, 0)], 0.0)
+                cache[ck] = float((wts * a).sum() / (wts.sum() + eps)) if wts.sum() > eps else float(a.mean())
+        out[r] = cache[ck]
+    return out
+
+
+class ShrinkRich:
+    """Logistic shrinkage on rich_features. annotator-aware (sim=False) or + language-similarity anomaly (sim=True)."""
+
+    def __init__(self, C=1.0, sim=False, kappa=10.0):
+        self.C, self.sim, self.kappa = C, sim, kappa
+
+    def _X(self, tr):
+        return rich_features(tr, self.prior, self.overall, self.targets, self.kappa,
+                             self.R if self.sim else None, self.R_langs if self.sim else None)
+
+    def fit(self, tr, shares):
+        from sklearn.linear_model import LogisticRegression
+        self.prior, self.overall = prior_of(shares)
+        self.targets = sorted(self.prior)
+        self.R_langs, self.R = anomaly_corr(shares, self.prior) if self.sim else (None, None)
+        X = self._X(tr)
+        self.mu, self.sd = X.mean(0), X.std(0) + 1e-9
+        k, n = tr["k"].to_numpy(), tr["n"].to_numpy()
+        Z = (X - self.mu) / self.sd
+        self.m = LogisticRegression(C=self.C, max_iter=3000).fit(
+            np.vstack([Z, Z]), np.r_[np.ones(len(Z)), np.zeros(len(Z))], sample_weight=np.r_[k, n - k])
+        return self
+
+    def predict(self, tr):
+        return self.m.predict_proba((self._X(tr) - self.mu) / self.sd)[:, 1]
+
+
+class GBMShrink(ShrinkRich):
+    """Gradient-boosted trees on the rich features + language-similarity anomaly (binomial loss via k / n-k weights)."""
+
+    def __init__(self, sim=True, kappa=10.0, max_iter=200, lr=0.05, seed=0):
+        super().__init__(1.0, sim, kappa)
+        self.max_iter, self.lr, self.seed = max_iter, lr, seed
+
+    def fit(self, tr, shares):
+        from sklearn.ensemble import HistGradientBoostingClassifier
+        self.prior, self.overall = prior_of(shares)
+        self.targets = sorted(self.prior)
+        self.R_langs, self.R = anomaly_corr(shares, self.prior) if self.sim else (None, None)
+        X = self._X(tr)
+        self.mu, self.sd = np.zeros(X.shape[1]), np.ones(X.shape[1])
+        k, n = tr["k"].to_numpy(), tr["n"].to_numpy()
+        self.m = HistGradientBoostingClassifier(max_iter=self.max_iter, learning_rate=self.lr, max_leaf_nodes=31,
+                                                l2_regularization=1.0, early_stopping=False, random_state=self.seed).fit(
+            np.vstack([X, X]), np.r_[np.ones(len(X)), np.zeros(len(X))], sample_weight=np.r_[k, n - k])
+        return self

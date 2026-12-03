@@ -1,5 +1,5 @@
 # STATUS: semeval2027-task12-artemotion28
-Last updated: 2026-12-03 (C1 ingested; c2-r2 CANCELLED by the Kaggle timeout with no output, fix list below). Update this file at the end of every working session. Research details: RESEARCH.md.
+Last updated: 2026-12-03 night (c2-r3 and c3-r1 BUILT with the harness fix, not released; c2-r2 had been CANCELLED by the Kaggle timeout with no output). Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
 - SemEval-2027 Task 12: ArtEmotion-28: https://github.com/artemotion-28/artemotion-28
@@ -10,11 +10,16 @@ Last updated: 2026-12-03 (C1 ingested; c2-r2 CANCELLED by the Kaggle timeout wit
 - Dates: ST1 (Codabench 18466): development until 16 Jan 07:00 GMT+7, evaluation 17 Jan 13:00 to 1 Feb 13:00 GMT+7. The task page says ST3 test is released 10 Jan and closes 16 Jan 23:59 UTC (check 18468). Paper in February (tentative).
 
 ## Current state
-- Phase: Khởi động (C0 and C1 done; C2 prepared, waiting for the release OK)
+- Phase: Khởi động (C0 and C1 done; c2-r3 and c3-r1 built, waiting for the release OK)
 - C0 done on Mac. Official ST2/ST3 baselines reproduced with our scorer; ST1 official baseline not reproduced (needs ~4.8 GPU-h). Image changes labels but the multimodal gain over text-only is noise (+0.002 CV). ST3 gain over official LR is +0.007 CV, 0 on dev. Dev was looked at for some hyperparameters before CV selection (logged in PROTOCOL.md).
 - Numbers: C0 grouped CV (5-fold by painting, 3 seeds) | dev: ST1 text F1 .5514 | .5592 (official baseline .550); ST1 multimodal .5532 | .5645 (official .535); ST2 log loss .6602 | .7267 (official .795); ST3 contrast .4422 | .4488 (official .448). Decoy check on dev: 684 vs 391 (p=1.6e-19).
 
 ## Next step
+- **Big round built (2026-12-03 night, local commits, NOT pushed or released):** harness fix in `run_kaggle.sh` + `src/artemotion/harness.py` (T0 first line, HARD_STOP = T0 + budget - 1.25 h, timeout wrapper, partial zip after every job and every 10 min, setsid background jobs killed at HARD_STOP, failed jobs timed, heartbeat); budget_hours 9 everywhere.
+  - **c2-r3** (stage c2_night, sessions 1-2, manifest at the c2-r3 commit): s1 text_lr1e-5 + text floor OOF + blend; s2 mm_lr1e-5 + mm floor OOF + blend + decoy gate. About 15 T4-GPU-h (22 if seeds 7/99 trigger).
+  - **c3-r1** (stage c3_round, sessions 3-6, manifest at HEAD): s3 frozen text encoders + linear probes (16 arms); s4 image encoders (CLIP L/14, SigLIP multilingual) in the floor and in SigLIP probes + ST3 on new image features; s5 exploratory Qwen2-VL-2B LoRA (1 seed, fold 0; skips itself if its smoke gate fails); s6 CPU: floor rerun (noise), language prior, ST2/ST3 variants, ST2 pair analysis. About 34 T4-GPU-h.
+  - Decision rule now includes MIN_EFFECT 0.005 F1 (PROTOCOL change log). Session -> arms tables: cycles.md C2 round 3 and C3.
+  - To launch (needs the user's OK): push; `gh release create c2-r3 --target <c2-r3 sha>` and `gh release create c3-r1 --target <c3-r1 sha>`; optionally a smoke round first with STAGE=c2_smoke / c3_smoke.
 - C1 (release c1-night-001, commit 40efbea) is ingested: kill criterion fired, fine-tuning of text-only XLM-R parked. Grouped CV tau 0.5, mean±SD over 3 seeds: text_base 0.5293±0.0012 (floor 0.5514), mm_base 0.5435±0.0012 (floor 0.5532); mm beats text by +0.0142 (25/28 languages) but both are below the floors. Dev (train-only fits): text 0.5366, mm 0.5605 vs floors 0.5592 / 0.5645. Decoy gate passes (dev 654 vs 385, p=3e-17; text agreement 1.0). Cost: 9.0 h wall, about 18 T4-GPU-h (planned about 14). See cycles.md C1.
 - Session 2's "text_base missing" in report_cv.json is a reporting artefact (text CV is in session 1's zip); its mm CV, dev finals and candidate zip are valid but below the floors, so not a submission candidate.
 - C2 prepared locally (commit on main, NOT pushed or released): stage `c2_night`, one session, 7.5 h budget, est. 5.5 h wall (about 11 T4-GPU-h). Corrected fine-tune (lr 1e-5; 2e-5 exploratory; 2 epochs; early stopping on an inner grouped validation split; held-out loss per epoch; text-only and multimodal in the same session, 3 seeds) + OOF blend with the TF-IDF+CLIP floor; the kill rule and the per-arm pilot rule are computed inside the session (decisions.json, KILL_VERDICT.txt). Card and numbers: cycles.md C2.

@@ -1,12 +1,15 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Night round C2 (prepared 2026-12-03, NOT yet released): ONE session, stage c2_night = corrected XLM-R fine-tune
-# (text-only + multimodal, lr 1e-5, 2 epochs, inner-validation early stopping, 3 seeds; lr 2e-5 mm exploratory) + OOF blend
-# with the TF-IDF/CLIP floor. The kill rule is computed inside the session. Smoke gate first. C1 manifest: see git history.
+# Round c2-r3 (prepared 2026-12-03, NOT released): rerun of C2 with the harness fix (absolute HARD_STOP = T0 + budget
+# - 1.25 h, partial zip after every job, killable background floor, failed jobs timed). Stage c2_night, 2 sessions:
+#   s1 = text_lr1e-5 (XLM-R-base fine-tune, lr 1e-5, 2 epochs, inner early stopping) + text floor OOF + nested blend
+#   s2 = mm_lr1e-5 (same + frozen CLIP FiLM) + mm floor OOF + nested blend + decoy gate
+# Seeds 42/123/2024 (+7/99 only if the 3-seed fine-tune or blend beats the floor). Exploratory phase C dropped.
+# Smoke only: STAGE=c2_smoke. Session -> arms table and GPU-h: cycles.md C2, round 3.
 notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: 1
+sessions: [1, 2]
 accelerator: gpu       # 2 x Tesla T4
 internet: true         # needed to clone the repo, pip and download models/datasets
-budget_hours: 7.5
-est_hours: 5.5         # per session, wall clock on 2 x T4; estimate from C1 job times (mm job about 1850 s per 3 epochs), unmeasured for 2 epochs
+budget_hours: 9        # Kaggle limit 9.5 h; the script's own HARD_STOP is T0 + 7.75 h; planned work <= ~5 h per session
+est_hours: 4.5         # per session wall: s1 about 3.5-4 h, s2 about 4.5-5 h (C1 job priors x 2-epoch/72 % fit; +7/99 adds ~1.5 h if triggered)
 setup: ""
 run: "STAGE=c2_night bash run_kaggle.sh {session}"

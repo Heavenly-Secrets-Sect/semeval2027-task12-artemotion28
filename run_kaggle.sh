@@ -1,119 +1,190 @@
 #!/usr/bin/env bash
-# One Kaggle session. Contract: resume-safe, exactly one zip in $CI_OUTPUT_DIR, non-zero exit on failure.
-# Launcher clones the repo into /kaggle/temp/repo; nothing is installed yet.
+# One Kaggle session. Contract: resume-safe, results zipped into $CI_OUTPUT_DIR, non-zero exit on failure.
+# SESSION_T0 is taken HERE, before anything else (c2-r2: a late T0 hid boot time from the budget).
+export SESSION_T0="${SESSION_T0:-$(date +%s)}"
 set -euo pipefail
+# Launcher clones the repo into /kaggle/temp/repo; nothing is installed yet.
+#
+# Harness (KAGGLE-RUNBOOK + BIG-ROUND brief, learned from c2-r2 which Kaggle killed at 8 h with zero output):
+#   outer process: T0, logging, HARD_STOP = T0 + (BUDGET_HOURS - 1.25) h, a background partial zipper (every 10 min),
+#                  `timeout` around the inner process (HARD_STOP + 30 min, KILL 5 min later), final zip on ANY exit.
+#   inner process: the stage itself; background CPU jobs start with setsid and are killed (process group) at HARD_STOP
+#                  instead of an unbounded `wait`. Python code checks HARD_STOP before every job (harness.JobClock),
+#                  writes <stage>_s<k>_partial.zip after every job and logs a HEARTBEAT line per job.
+# The bot sets the Kaggle limit to budget_hours + 0.5 h (budget 9 -> 9.5 h); planned work per session <= ~7 h.
 SESSION="${1:?session}"
+MODE="${2:-outer}"
 STAGE="${STAGE:-smoke}"
 OUT="${CI_OUTPUT_DIR:-/kaggle/working}"
 WORK="${CI_WORK_DIR:-/kaggle/temp/work}"
-mkdir -p "$OUT" "$WORK"
-export SESSION_T0="$(date +%s)"
-export BUDGET_HOURS="${BUDGET_HOURS:-8}"
-# Everything below is logged into the zip; on any non-zero exit the whole work dir is zipped as *_FAILED.zip.
-exec > >(tee -a "$WORK/session.log") 2>&1
-on_exit() {
-  rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "FAILED rc=$rc stage=$STAGE session=$SESSION" | tee -a "$WORK/session.log" || true
-    ( cd "$WORK" && zip -qr "$OUT/${STAGE}_s${SESSION}_FAILED.zip" . ) || true
-  fi
-}
-trap on_exit EXIT
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+export BUDGET_HOURS="${BUDGET_HOURS:-9}"
+export HARD_STOP="${HARD_STOP:-$(awk -v t="$SESSION_T0" -v b="$BUDGET_HOURS" 'BEGIN{printf "%d", t + (b - 1.25) * 3600}')}"
+export STAGE SESSION ROOT CI_OUTPUT_DIR="$OUT"
+export SESSION_LOG="$WORK/session.log"
+PACK="$WORK/pack"
+export PACK
+hz() { PYTHONPATH="$ROOT/src" python3 -m artemotion.harness "$@"; }
 
-nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
+# ================================================================ outer
+if [ "$MODE" = "outer" ]; then
+  mkdir -p "$OUT" "$WORK" "$PACK"
+  exec > >(tee -a "$SESSION_LOG") 2>&1
+  echo "[$(date +%T)] session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown} T0=$SESSION_T0 budget=${BUDGET_HOURS}h HARD_STOP=$HARD_STOP (in $(( (HARD_STOP - $(date +%s)) / 60 )) min)"
+  # rolling partial zip every 10 min (covers long single jobs); its own process group, killed in finish()
+  setsid bash -c "while sleep 600; do PYTHONPATH='$ROOT/src' python3 -m artemotion.harness partial --src '$PACK' --extra '$SESSION_LOG' >/dev/null 2>&1 || true; done" &
+  ZIPPER=$!
+  DONE=0
+  finish() {
+    local rc=$1
+    [ "$DONE" = 1 ] && return 0
+    DONE=1
+    kill -TERM -- -"$ZIPPER" 2>/dev/null || kill "$ZIPPER" 2>/dev/null || true
+    local name="${STAGE}_s${SESSION}.zip"
+    if [ "$rc" -ne 0 ]; then
+      name="${STAGE}_s${SESSION}_FAILED.zip"
+      if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "TIMEOUT: inner work hit HARD_STOP + 30 min (rc=$rc)"; fi
+      echo "FAILED rc=$rc stage=$STAGE session=$SESSION"
+    fi
+    echo "[$(date +%T)] final zip $name (elapsed $(( ($(date +%s) - SESSION_T0) / 60 )) min)"
+    rm -f "$PACK/session.log"
+    if ! hz final --src "$PACK" --name "$name" --extra "$SESSION_LOG"; then
+      cp "$SESSION_LOG" "$PACK/session.log" 2>/dev/null || true
+      ( cd "$PACK" && zip -qr "$OUT/$name" . -x '*.tmp*' ) || true
+      rm -f "$OUT/${STAGE}_s${SESSION}_partial.zip"
+    fi
+    ls -l "$OUT" || true
+  }
+  trap 'rc=$?; finish $rc' EXIT
+  trap 'echo "TERM received by outer"; exit 143' TERM INT
+  nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
+  LIMIT=$(( HARD_STOP + 1800 - $(date +%s) ))
+  [ "$LIMIT" -gt 60 ] || { echo "no time left (LIMIT=$LIMIT s)" >&2; exit 5; }
+  set +e
+  timeout --signal=TERM --kill-after=300 "$LIMIT" bash "$0" "$SESSION" inner
+  rc=$?
+  set -e
+  exit "$rc"
+fi
+
+# ================================================================ inner
+BG_PIDS=()
+bg_start() {  # run a command in its own process group (killable as a whole); echo its pgid
+  setsid "$@" &
+  BG_PIDS+=($!)
+  echo "[$(date +%T)] background pgid $! : $*"
+}
+bg_kill() {
+  local p=$1
+  kill -0 "$p" 2>/dev/null || return 0
+  echo "[$(date +%T)] killing background group $p"
+  kill -TERM -- -"$p" 2>/dev/null || true
+  sleep 10
+  kill -KILL -- -"$p" 2>/dev/null || true
+}
+bg_kill_all() { for p in "${BG_PIDS[@]:-}"; do [ -n "$p" ] && bg_kill "$p"; done; return 0; }
+bg_wait() {  # wait for a background group, never past HARD_STOP
+  local p=$1
+  while kill -0 "$p" 2>/dev/null && [ "$(date +%s)" -lt "$HARD_STOP" ]; do sleep 15; done
+  bg_kill "$p"
+}
+trap 'echo "inner: TERM, killing background groups"; bg_kill_all; exit 143' TERM INT
+left() { echo $(( HARD_STOP - $(date +%s) )); }
+hb() { echo "[$(date +%T)] HEARTBEAT elapsed $(( ($(date +%s) - SESSION_T0) / 60 )) min left $(( $(left) / 60 )) min | $*"; }
+
+TASK="${ARTEMOTION_DATA:-/kaggle/temp/task-repo}"
+setup_common() {
+  [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+  pip install -q -r "$ROOT/requirements.txt" || echo "WARN pip requirements failed"
+  pip install -q sentencepiece protobuf || echo "WARN sentencepiece install failed"
+  export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false
+  export ARTEMOTION_CACHE="/kaggle/temp/cache"   # embedding caches: outside $PACK, never zipped
+  NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2
+  export NUM_GPUS="$NG"
+}
+CPU_ENV=(env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 nice -n 10)
+SMOKE_ONLY=0
+case "$STAGE" in *_smoke) SMOKE_ONLY=1 ;; esac
+export SMOKE_ONLY
+
 case "$STAGE" in
   smoke)
-    nvidia-smi > "$WORK/gpu.txt"
-    echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$WORK/info.txt"
+    nvidia-smi > "$PACK/gpu.txt"
+    echo "session=$SESSION stage=$STAGE sha=${CI_SHA:-unknown}" > "$PACK/info.txt"
     ;;
   baseline)
-    # C0 floor: ST1 (text + multimodal), ST2, ST3 dev predictions + report. Resume-safe: skipped if report exists.
-    ROOT="$(cd "$(dirname "$0")" && pwd)"
-    TASK="${ARTEMOTION_DATA:-$WORK/task-repo}"
-    PACK="$WORK/baseline"
-    if [ ! -s "$PACK/report_dev.json" ]; then
-      [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
-      pip install -q -r "$ROOT/requirements.txt"
-      ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" python3 -m artemotion.cli baseline \
-        --config "$ROOT/configs/C0_floor.json" --phase dev --out "$PACK"
+    # C0 floor (dev predictions + report). Resume-safe: skipped if the report exists.
+    setup_common
+    [ -s "$PACK/report_dev.json" ] || python3 -m artemotion.cli baseline --config "$ROOT/configs/C0_floor.json" --phase dev --out "$PACK"
+    ;;
+  c2_night|c2_smoke)
+    # C2 round 3 (c2-r3): the corrected XLM-R fine-tune, one family per session (s1 text, s2 mm) + floor OOF + blend.
+    case "$SESSION" in
+      1) ARM=text_lr1e-5; FAM=text ;;
+      2) ARM=mm_lr1e-5; FAM=mm ;;
+      *) echo "c2_night has sessions 1 (text) and 2 (mm)" >&2; exit 4 ;;
+    esac
+    setup_common
+    hb "setup done"
+    CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c2 smoke --out "$PACK" --arms "$ARM"
+    hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+    [ "$SMOKE_ONLY" = 1 ] && { echo "smoke only: done"; exit 0; }
+    # floor OOF (CPU, killable at HARD_STOP); seeds in order 42,123,2024,7,99, each fold gated by the deadline
+    bg_start "${CPU_ENV[@]}" python3 -m artemotion.c2 floor --out "$PACK" --fams "$FAM" --jobs 2
+    FLOOR_PID=${BG_PIDS[-1]}
+    python3 -m artemotion.c2 night --out "$PACK" --arms "$ARM" || echo "WARN night exited non-zero"
+    hb "night finished; waiting for the floor (bounded by HARD_STOP)"
+    bg_wait "$FLOOR_PID"
+    if [ "$(left)" -gt 600 ]; then
+      python3 -m artemotion.c2 report --out "$PACK" || echo "WARN report failed"
+      cat "$PACK/KILL_VERDICT.txt" || true
+    else
+      echo "less than 10 min left: report skipped (run it locally from the zip)"
     fi
     ;;
-  c1_night)
-    # C1: fine-tuned XLM-R for ST1. Session 1 = text-only (+ kill check, large arm), session 2 = multimodal.
-    ROOT="$(cd "$(dirname "$0")" && pwd)"
-    TASK="${ARTEMOTION_DATA:-/kaggle/temp/task-repo}"
-    PACK="$WORK/c1"
-    mkdir -p "$PACK"
-    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
-    pip install -q -r "$ROOT/requirements.txt" || echo "WARN pip requirements failed"
-    pip install -q sentencepiece protobuf || echo "WARN sentencepiece install failed"
-    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false
-    NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2
-    ft() { python3 -m artemotion.ft "$@"; }
-    # run an ft stage on every GPU in parallel (round-robin job shards); a failed worker is not fatal
-    par() {
-      local pids=() g rc=0
-      for ((g=0; g<NG; g++)); do
-        CUDA_VISIBLE_DEVICES=$g python3 -m artemotion.ft "$@" --out "$PACK" --worker "$g" --workers "$NG" & pids+=($!)
-      done
-      for p in "${pids[@]}"; do wait "$p" || rc=1; done
-      [ "$rc" -eq 0 ] || echo "WARN a worker exited non-zero: $*"
-      return 0
-    }
-    # smoke gate: fails the session (non-zero) within minutes if anything is broken
-    CUDA_VISIBLE_DEVICES=0 ft smoke --out "$PACK"
+  c3_round|c3_smoke)
+    # C3 round 1 (c3-r1): new paradigm rows. s3 frozen text encoders + LR, s4 image encoders (CLIP L/14, B/32,
+    # multilingual SigLIP), s5 LoRA VLM (exploratory), s6 ST2/ST3 variants + floor rerun (CPU).
+    case "$SESSION" in 3|4|5|6) ;; *) echo "c3_round has sessions 3-6" >&2; exit 4 ;; esac
+    setup_common
+    [ "$SESSION" = 5 ] && { pip install -q "peft>=0.11" || echo "WARN peft install failed (the VLM arm will skip)"; }
+    hb "setup done"
+    CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c3 smoke --session "$SESSION" --out "$PACK"
+    hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+    [ "$SMOKE_ONLY" = 1 ] && { echo "smoke only: done"; exit 0; }
     case "$SESSION" in
-      1)
-        par cv --arm text_base
-        ft report --out "$PACK"
-        if grep -q '"KILL' "$PACK/report_cv.json"; then
-          echo "kill criterion hit: skipping large arm and final fits"
-        else
-          par final --arm text_base
-          par cv --arm text_large
-          ft report --out "$PACK"
-        fi
+      3|4)
+        # CPU floors in the background (killable), GPU encoders + linear probes in the foreground
+        bg_start "${CPU_ENV[@]}" python3 -m artemotion.c3 cpu --session "$SESSION" --out "$PACK" --jobs 2
+        CPU_PID=${BG_PIDS[-1]}
+        python3 -m artemotion.c3 gpu --session "$SESSION" --out "$PACK" || echo "WARN gpu part exited non-zero"
+        hb "gpu part finished; waiting for the CPU floors (bounded by HARD_STOP)"
+        bg_wait "$CPU_PID"
         ;;
-      2)
-        par cv --arm mm_base
-        ft report --out "$PACK"
-        par final --arm mm_base
-        par final --arm text_base
-        ft zip --out "$PACK" --phase dev || echo "WARN dev zip step failed"
-        ft zip --out "$PACK" --phase test || true
-        ft report --out "$PACK"
+      5)
+        bg_start "${CPU_ENV[@]}" python3 -m artemotion.c3 cpu --session 5 --out "$PACK" --jobs 2
+        CPU_PID=${BG_PIDS[-1]}
+        python3 -m artemotion.c3 gpu --session 5 --out "$PACK" || echo "WARN vlm part exited non-zero"
+        bg_wait "$CPU_PID"
         ;;
-      *) echo "c1_night has sessions 1 and 2" >&2; exit 4 ;;
+      6)
+        env OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 python3 -m artemotion.c3 cpu --session 6 --out "$PACK" --jobs 4 \
+          || echo "WARN cpu part exited non-zero"
+        ;;
     esac
+    if [ "$(left)" -gt 600 ]; then
+      python3 -m artemotion.c3 report --session "$SESSION" --out "$PACK" || echo "WARN report failed"
+    else
+      echo "less than 10 min left: report skipped (run it locally from the zip)"
+    fi
     ;;
-  c2_night)
-    # C2: corrected XLM-R fine-tune (lr 1e-5 / 2e-5, 2 epochs, inner-validation early stopping) + blend with the floor.
-    # ONE session; the kill rule is computed inside the session from its own CV (decisions.json), no cross-session state.
-    [ "$SESSION" = "1" ] || { echo "c2_night has one session" >&2; exit 4; }
-    ROOT="$(cd "$(dirname "$0")" && pwd)"
-    TASK="${ARTEMOTION_DATA:-/kaggle/temp/task-repo}"
-    PACK="$WORK/c2"
-    mkdir -p "$PACK"
-    export BUDGET_HOURS="$(python3 -c "import os;print(min(float(os.environ.get('BUDGET_HOURS','8')),7.5))")"
-    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
-    pip install -q -r "$ROOT/requirements.txt" || echo "WARN pip requirements failed"
-    pip install -q sentencepiece protobuf || echo "WARN sentencepiece install failed"
-    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false
-    NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2
-    export NUM_GPUS="$NG"
-    # smoke gate (C1 gate + C2 loop + one real floor fit); fails the session within minutes. Also builds the CLIP table.
-    CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c2 smoke --out "$PACK"
-    # floor OOF log-probs on the CPU in the background (needed for the blend); never fatal, always leaves floor.done
-    ( OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 timeout 12600 nice -n 10 python3 -m artemotion.c2 floor --out "$PACK" --jobs 2 || echo "WARN floor OOF failed"; touch "$PACK/floor.done" ) &
-    python3 -m artemotion.c2 night --out "$PACK"
-    wait || true
-    python3 -m artemotion.c2 report --out "$PACK" || echo "WARN final report failed"
-    cat "$PACK/KILL_VERDICT.txt" || true
+  harness_selftest)
+    # local/CI check of the kill path: a background group and a foreground job that outlive HARD_STOP
+    bg_start sleep 3000
+    python3 -c "import time; time.sleep(3000)"
     ;;
   *)
     echo "unknown STAGE=$STAGE" >&2; exit 3 ;;
 esac
-
-# Zip: the stage output dir if there is one, else the work dir (smoke). Never the task data or caches.
-( cd "${PACK:-$WORK}" && cp "$WORK/session.log" ./session.log 2>/dev/null; zip -qr "$OUT/${STAGE}_s${SESSION}.zip" . )
-ls -l "$OUT"
+bg_kill_all
+hb "stage done"

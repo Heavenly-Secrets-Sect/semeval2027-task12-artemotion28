@@ -73,11 +73,16 @@ def unique_keys(frame, cols):
     return first, codes
 
 
-def verdict(mean, sd, floor, floor_sd=FLOOR["sd"]):
-    """Kill criterion: the gain must exceed 1 seed SD (of the fine-tuned runs; never below the floor's SD)."""
+MIN_EFFECT = 0.005  # minimum effect size in ST1 F1 (PROTOCOL change log 2026-12-03, set before any c2-r3/c3-r1 result)
+
+
+def verdict(mean, sd, floor, floor_sd=FLOOR["sd"], min_effect=MIN_EFFECT):
+    """Decision rule: the gain must exceed 1 seed SD (of the compared runs; never below the floor's SD) AND be at
+    least MIN_EFFECT (0.005 F1). C1 was judged before MIN_EFFECT existed (its gains were negative either way)."""
     gain = mean - floor
     thr = max(sd, floor_sd)
-    return {"gain": gain, "threshold_1sd": thr, "beats_floor": bool(gain > thr)}
+    return {"gain": gain, "threshold_1sd": thr, "min_effect": min_effect, "exceeds_1sd": bool(gain > thr),
+            "meets_min_effect": bool(gain >= min_effect), "beats_floor": bool(gain > thr and gain >= min_effect)}
 
 
 def log_prior_matrix(frame, langs):
