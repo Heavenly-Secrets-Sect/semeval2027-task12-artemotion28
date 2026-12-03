@@ -221,6 +221,12 @@ def cmd_gpu(a):
         _lp_phase(out, best, c2.EXTRA_SEEDS)
     # dev second check (once, after CV, never used for selection): every text/mm pair, organisers' decoys
     mm_arms = [x for x in arms if frozen.ALL_LP_ARMS[x]["family"] == "mm"]
+    # build every image-feature cache the dev check needs ONCE here, before the two workers start (no concurrent writes)
+    from . import experiments as ex
+    w_, _ = _world()
+    dev_imgs = ex.dev_st1_inputs(w_, "dev")["image_name"]
+    for kind in sorted({frozen.ALL_LP_ARMS[x]["img"] for x in mm_arms}):
+        w_.emb(kind, dev_imgs)
     procs = [_spawn(out, ["devcheck", "--arms", ",".join(part)], g) for g, part in enumerate(split_arms(mm_arms, _ng())) if part]
     c2.wait_procs(out, procs)
     harness.heartbeat(f"[gpu s{k}] done", log)
@@ -427,10 +433,7 @@ def cmd_report(a):
         rep.update(r)
         rep["floors"] = {t: floor_summary(out, tr, t, "text" if t == "text" else "mm")
                          for t in [s[0] for s in (S4_FLOORS if k == 4 else [("text",), ("mm",)])] if c2.floordir(out, t).exists()}
-        try:
-            rep["dev_check"] = json.loads((out / "dev_check.json").read_text())
-        except Exception:  # noqa: BLE001
-            rep["dev_check"] = None
+        rep["dev_check"] = frozen.merge_dev_checks(out)
         for fn in ("st3_image_features.json",):
             if (out / fn).exists():
                 rep[fn[:-5]] = json.loads((out / fn).read_text())

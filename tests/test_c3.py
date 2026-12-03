@@ -44,6 +44,18 @@ class FrozenTest(unittest.TestCase):
         self.assertEqual(x.shape, (3, 8))
         np.testing.assert_allclose(x[:, 6:], 2.0 * np.sqrt(2))
 
+    def test_dev_checks_one_file_per_worker_merged(self):
+        with tempfile.TemporaryDirectory() as t:
+            self.assertIsNone(frozen.merge_dev_checks(t))
+            (Path(t) / "dev_check_gpu0.json").write_text(json.dumps({"a+b": {"f1_mm": 0.5}}))
+            (Path(t) / "dev_check_gpu1.json").write_text(json.dumps({"c+d": {"f1_mm": 0.6}}))
+            self.assertEqual(sorted(frozen.merge_dev_checks(t)), ["a+b", "c+d"])
+
+    def test_labse_uses_trained_pooler_with_logged_fallback(self):
+        spec = frozen.TEXT_ENCODERS["labse"]
+        self.assertEqual(spec["pool"], "pooler")
+        self.assertEqual(spec["fallback"][1], "cls")
+
     def test_texts_digest_order_sensitive(self):
         self.assertNotEqual(frozen.texts_digest(["a", "b"]), frozen.texts_digest(["b", "a"]))
         self.assertEqual(frozen.texts_digest(["a", "b"]), frozen.texts_digest(["a", "b"]))

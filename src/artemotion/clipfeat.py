@@ -48,5 +48,7 @@ def embed(names, model_name=B32, batch=32):
             f = torch.nn.functional.normalize(f.float(), dim=-1).cpu().numpy()
             have.update(zip(todo[i:i + batch], f))
         keys = sorted(have)
-        np.savez(path, names=np.array(keys), features=np.stack([have[k] for k in keys]))
+        tmp = path.with_name(f".{path.stem}.{os.getpid()}.tmp.npz")   # temp file + rename: concurrent writers never corrupt it
+        np.savez(tmp, names=np.array(keys), features=np.stack([have[k] for k in keys]))
+        os.replace(tmp, path)
     return {n: have[n] for n in names}

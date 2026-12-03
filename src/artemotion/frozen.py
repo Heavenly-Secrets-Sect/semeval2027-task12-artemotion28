@@ -26,7 +26,10 @@ MAX_LEN = 64
 LAMBDAS = (1e-5, 1e-4, 1e-3, 1e-2)  # L2 on standardised features, mean CE; chosen per job on the inner split
 TEXT_ENCODERS = {
     "e5l": dict(id="intfloat/multilingual-e5-large", pool="mean", prefix="query: "),
-    "labse": dict(id="sentence-transformers/LaBSE", pool="cls", prefix=""),
+    # LaBSE sentence embedding = CLS -> trained dense + tanh -> normalise. The setu4993/LaBSE port keeps that dense layer
+    # as BertModel's pooler, so pooler_output is the real LaBSE embedding; the sentence-transformers repo keeps it in
+    # 2_Dense (not loaded by AutoModel), so it is only a fallback (raw CLS, logged loudly).
+    "labse": dict(id="setu4993/LaBSE", pool="pooler", prefix="", fallback=("sentence-transformers/LaBSE", "cls")),
     "xlmrl": dict(id="FacebookAI/xlm-roberta-large", pool="mean", prefix=""),
     "xlmrb": dict(id="FacebookAI/xlm-roberta-base", pool="mean", prefix=""),   # the frozen version of the C1/C2 backbone
     "siglip": dict(id="google/siglip-base-patch16-256-multilingual", pool="siglip", prefix=""),
@@ -129,11 +132,17 @@ def text_cache_path(enc, texts):
 
 
 def load_text_encoder(enc):
+    """(tokenizer, model, pooling). Falls back to spec['fallback'] = (id, pooling) when the main id cannot be loaded."""
     from transformers import AutoModel, AutoTokenizer
     spec = TEXT_ENCODERS[enc]
-    tok = AutoTokenizer.from_pretrained(spec["id"])
-    model = AutoModel.from_pretrained(spec["id"])
-    return tok, model
+    try:
+        return AutoTokenizer.from_pretrained(spec["id"]), AutoModel.from_pretrained(spec["id"]), spec["pool"]
+    except Exception as e:  # noqa: BLE001
+        if not spec.get("fallback"):
+            raise
+        fid, fpool = spec["fallback"]
+        print(f"FALLBACK {enc}: cannot load {spec['id']} ({type(e).__name__}: {e}); using {fid} with {fpool} pooling", flush=True)
+        return AutoTokenizer.from_pretrained(fid), AutoModel.from_pretrained(fid), fpool
 
 
 def embed_texts(enc, texts, batch=256, log=None, deadline_margin=600):
@@ -144,7 +153,7 @@ def embed_texts(enc, texts, batch=256, log=None, deadline_margin=600):
         return np.load(path, mmap_mode="r")
     spec = TEXT_ENCODERS[enc]
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    tok, model = load_text_encoder(enc)
+    tok, model, pool = load_text_encoder(enc)
     model = (model.half() if dev == "cuda" else model).to(dev).eval()
     order = np.argsort([len(t) for t in texts], kind="stable")
     out = None
@@ -157,15 +166,18 @@ def embed_texts(enc, texts, batch=256, log=None, deadline_margin=600):
                     harness.heartbeat(f"[embed {enc}] {s}/{len(order)} ({time.time() - t0:.0f}s)", log)
             idx = order[s:s + batch]
             chunk = [spec["prefix"] + texts[i] for i in idx]
-            if spec["pool"] == "siglip":
+            if pool == "siglip":
                 b = tok(chunk, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to(dev)
                 f = model.get_text_features(input_ids=b["input_ids"])
                 if not torch.is_tensor(f):
                     f = f.pooler_output
             else:
                 b = tok(chunk, padding=True, max_length=MAX_LEN, truncation=True, return_tensors="pt").to(dev)
-                hs = model(input_ids=b["input_ids"], attention_mask=b["attention_mask"]).last_hidden_state.float()
-                if spec["pool"] == "cls":
+                o = model(input_ids=b["input_ids"], attention_mask=b["attention_mask"])
+                hs = o.last_hidden_state.float()
+                if pool == "pooler":
+                    f = o.pooler_output.float()
+                elif pool == "cls":
                     f = hs[:, 0]
                 else:
                     m = b["attention_mask"].unsqueeze(-1).float()
@@ -376,6 +388,17 @@ def cmd_lpworker(out, arms, seeds, gpu_label="0"):
             harness.partial_zip(out)
 
 
+def merge_dev_checks(out):
+    """Union of the per-worker dev_check_*.json files (None when there is none)."""
+    res = {}
+    for p in sorted(Path(out).glob("dev_check_*.json")):
+        try:
+            res.update(json.loads(p.read_text()))
+        except ValueError:
+            res[p.name] = {"error": "unreadable"}
+    return res or None
+
+
 def cmd_devcheck(out, arms):
     """Dev second check for (text, mm) pairs of linear-probe arms: official-style dev scores with the real decoy and
     text-agreement checks on the organisers' dev decoys. Scored once, after CV; never used for selection."""
@@ -388,7 +411,8 @@ def cmd_devcheck(out, arms):
     feats = Features(w)
     inp = ex.dev_st1_inputs(w, "dev")
     res = {}
-    path = out / "dev_check.json"
+    # one file per GPU worker (two workers run at once); the report merges dev_check_*.json
+    path = out / f"dev_check_gpu{os.environ.get('CUDA_VISIBLE_DEVICES', '0').replace(',', '_')}.json"
     if path.exists():
         res = json.loads(path.read_text())
     for mm_arm in [a for a in arms if ALL_LP_ARMS[a]["family"] == "mm"]:

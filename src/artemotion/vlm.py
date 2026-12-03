@@ -124,18 +124,26 @@ class VLM:
     def logits(self, inputs):
         return self.head(self.hidden(inputs))
 
-    def predict(self, frame, image_names=None, batch=16, chunk_cb=None):
-        """(len(frame), 8) log-probs; identical (language, caption[, image]) rows are scored once."""
+    def predict(self, frame, image_names=None, batch=16, chunk_cb=None, margin_s=300):
+        """(len(frame), 8) log-probs; identical (language, caption[, image]) rows are scored once. Checks HARD_STOP
+        every batch: when less than margin_s is left it stops and returns NaN rows for what was not scored
+        (self.truncated = True), so the caller can save the partial scores instead of being killed mid-scoring."""
         torch = self.torch
         names = frame["image_name"].to_numpy() if image_names is None else np.asarray(image_names)
         key = frame[["language", "caption"]].assign(img=names if self.use_image else "")
         first, inv = ft.unique_keys(key, ["language", "caption", "img"])
         sub, sub_names = frame.iloc[first], names[first]
         order = np.argsort(sub["caption"].astype(str).str.len().to_numpy(), kind="stable")
-        out = np.zeros((len(sub), len(data.EMOTIONS)), dtype="float32")
+        out = np.full((len(sub), len(data.EMOTIONS)), np.nan, dtype="float32")
+        self.truncated = False
         self.model.eval()
         with torch.no_grad():
             for i, s in enumerate(range(0, len(order), batch)):
+                try:
+                    harness.check_deadline(margin_s)
+                except harness.Deadline:
+                    self.truncated = True
+                    break
                 b = order[s:s + batch]
                 out[b] = torch.log_softmax(self.logits(self.batch(sub.iloc[b], sub_names[b])), -1).cpu().numpy()
                 if chunk_cb and i % 100 == 0:
@@ -326,16 +334,22 @@ def run_arm(out, arm):
     cb = lambda s, n: harness.heartbeat(f"[{arm}] scoring {s}/{n}", log)
     t1 = time.time()
     lp = m.predict(test, chunk_cb=cb)
+    meta["real_truncated"] = bool(m.truncated)
     np.savez(d / "real_logp.npz", idx=test.index.to_numpy(), logp=lp)
     harness.partial_zip(out)
     wrong = ex.wrong_images(test, w.image, SEED)
-    if use_image:
-        lpw = m.predict(test, wrong, chunk_cb=cb)
-    else:  # text-agreement check on a 2000-row sample (the text arm ignores the image by construction)
-        k = min(2000, len(test))
-        lpw = np.full_like(lp, np.nan)
-        lpw[:k] = m.predict(test.iloc[:k], wrong[:k])
+    lpw = np.full_like(lp, np.nan)
+    if not m.truncated:
+        if use_image:
+            lpw = m.predict(test, wrong, chunk_cb=cb)
+        else:  # text-agreement check on a 2000-row sample (the text arm ignores the image by construction)
+            k = min(2000, len(test))
+            lpw[:k] = m.predict(test.iloc[:k], wrong[:k])
+        meta["wrong_truncated"] = bool(m.truncated)
     meta["score_secs"] = time.time() - t1
+    keep = np.isfinite(lp).all(1)   # rows scored before HARD_STOP (all of them unless the deadline cut scoring)
+    meta["rows_scored"], meta["rows_planned"] = int(keep.sum()), int(len(test))
+    test, lp, lpw = test[keep], lp[keep], lpw[keep]
     prior = ft.log_prior_matrix(outer_fit, langs)
     ft._atomic_npz(d / f"s{SEED}_f{FOLD}.npz", idx=test.index.to_numpy(), lang_idx=test["language"].map(lang_of).to_numpy(),
                    log_prior=prior, logp=lp, logp_wrong=lpw)
@@ -378,10 +392,12 @@ def report(out, w):
             pass
         ok = ~np.isnan(z["logp_wrong"]).any(1)
         pw = blend.decide_rows(np.nan_to_num(z["logp_wrong"]), prior)
-        if fam == "mm":
-            a, b, pv = blend.decoy_wins(gold, pred, pw)
-            e["decoy_gate"] = {"real_wins": a, "wrong_wins": b, "p": pv, "f1_wrong_images": blend.f1_of(gold, pw),
-                               "pass": bool(pv < 0.05 and a > b)}
+        if fam == "mm" and ok.any():   # decoy gate on the rows whose wrong-image pass was scored
+            a, b, pv = blend.decoy_wins(gold[ok], pred[ok], pw[ok])
+            e["decoy_gate"] = {"real_wins": a, "wrong_wins": b, "p": pv, "n_rows": int(ok.sum()),
+                               "f1_wrong_images": blend.f1_of(gold[ok], pw[ok]), "pass": bool(pv < 0.05 and a > b)}
+        elif fam == "mm":
+            e["decoy_gate"] = {"missing": "wrong-image pass not scored before HARD_STOP"}
         else:
             e["text_agreement_sample"] = {"n": int(ok.sum()), "agreement": float((pred[ok] == pw[ok]).mean()) if ok.any() else None}
         if fam in floors:

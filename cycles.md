@@ -84,3 +84,4 @@ Smoke gates (fail fast, minutes): s3 loads each text encoder and embeds 8 captio
 Result: pending.
 Variants: about 39 new (PROTOCOL change log 2026-12-03 raises the budget before any result and marks each row pre-registered or exploratory).
 Needs user: release OK for c2-r3 (2 sessions) and c3-r1 (4 sessions); s6 is CPU-only work on a GPU session (the manifest has one accelerator per release); s5 downloads about 4.5 GB.
+C3 checker fixes (2026-12-03, before release): dev check writes one dev_check_gpu<k>.json per worker (merged in the report); image-feature caches are written to a temp file and renamed, and the dev-check caches are built once in the parent before the workers start; VLM scoring checks HARD_STOP every batch and saves the rows scored so far (meta rows_scored / *_truncated); LaBSE now uses its trained pooler (CLS -> dense -> tanh) through the setu4993/LaBSE port, falling back loudly to raw CLS of sentence-transformers/LaBSE.
