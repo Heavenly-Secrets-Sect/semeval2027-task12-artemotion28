@@ -1,0 +1,5 @@
+tag,sha,cycle,round,session,version,stage,account,status,exit_code,wall_hours,started,finished,flags,result_zip,notes
+c1-night-001,40efbea,c1,1,1,1,c1_night,BI1,done,0,3.35,2026-12-02T17:50Z,2026-12-02T22:30Z,KILL,c1_night_s1.zip,launched via workflow_dispatch (bot saw no release)
+c1-night-001,40efbea,c1,1,2,1,c1_night,KIRZEA,done,0,5.66,2026-12-02T17:50Z,2026-12-03T00:50Z,,c1_night_s2.zip,launched via workflow_dispatch (bot saw no release)
+c2-night-001,1b4df5c,c2,1,1,1,c2_night,BI4,failed,1,0.02,2026-12-03T03:38Z,2026-12-03T03:55Z,TRACEBACK,c2_night_s1_FAILED.zip,launched via workflow_dispatch (bot saw no release)
+c2-r2,afaa4a8,c2,2,1,1,,BIN1,running,,0.14,2026-12-03T05:20Z,,,,
