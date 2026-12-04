@@ -57,7 +57,9 @@ if [ "$MODE" = "outer" ]; then
   }
   trap 'rc=$?; finish $rc' EXIT
   trap 'echo "TERM received by outer"; exit 143' TERM INT
-  nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
+  NEED_GPU=1
+  [ "$STAGE" = c5_round ] && [ "$SESSION" = 22 ] && NEED_GPU=0   # c5-r2 CPU session (accelerator: none)
+  [ "$NEED_GPU" = 0 ] || nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
   LIMIT=$(( HARD_STOP + 1800 - $(date +%s) ))
   [ "$LIMIT" -gt 60 ] || { echo "no time left (LIMIT=$LIMIT s)" >&2; exit 5; }
   set +e
@@ -238,6 +240,55 @@ PY
         ;;
       *) echo "c4_round has sessions 1-12" >&2; exit 4 ;;
     esac
+    ;;
+  c5_round)
+    # C5 (c5-r1 sessions 1-12, c5-r2 sessions 13-21 GPU + 22 CPU; cycles.md C5, PROTOCOL 2026-12-05). Every session
+    # SELF-SMOKES its own arms first (same code, --size smoke into $PACK/smoke) and exits 9 within minutes when a
+    # confirmatory family fails (an exploratory arm that fails is dropped and logged). Environment = the c4-r1 Kaggle
+    # image as is (torch 2.11.0+cu130, transformers 5.20.2, nothing upgraded, never `pip install -U`); LLM sessions add
+    # ONLY bitsandbytes==0.50.2 (ran on this torch in Task 4 c2-r2) and peft==0.18.0 (c4-r1 s11) and remove torchao;
+    # session 19 tries py_vncorenlp==0.1.4 (PhoBERT is dropped without it). Models are downloaded once with HF_TOKEN
+    # (gated LLMs), then the token is unset and the hub is offline. `pip freeze` -> env.txt.
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false ARTEMOTION_CACHE="/kaggle/temp/cache"
+    export HF_HOME="${HF_HOME:-/kaggle/temp/hf}" TAPT_DIR="/kaggle/temp/tapt" VNCORENLP_DIR="/kaggle/temp/vncorenlp"
+    KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-22" >&2; exit 4; }
+    echo "c5 session $SESSION kind $KIND"
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
+    case "$KIND" in
+      llm)
+        pip install -q "bitsandbytes==${BNB_VERSION:-0.50.2}" "peft==${PEFT_VERSION:-0.18.0}" \
+          || { echo "FATAL pip install bitsandbytes / peft failed" >&2; exit 7; }
+        pip uninstall -y torchao || true ;;   # c3-r1 s5: Kaggle torchao 0.10.0 vs peft's version check -> ImportError
+      mono)
+        pip install -q "py_vncorenlp==0.1.4" || echo "WARN py_vncorenlp install failed: PhoBERT (exploratory) will be dropped" ;;
+    esac
+    pip freeze > "$PACK/env.txt" 2>/dev/null || true
+    python3 - "$KIND" <<'PY' || { echo "FATAL core imports / versions failed" >&2; exit 8; }
+import sys
+import pandas, scipy, sklearn, torch, transformers
+print("versions torch", torch.__version__, "transformers", transformers.__version__, "sklearn", sklearn.__version__,
+      "pandas", pandas.__version__, flush=True)
+v = tuple(int(x) for x in transformers.__version__.split(".")[:2])
+assert v >= (4, 46), f"transformers {transformers.__version__} < 4.46 (non-reentrant checkpointing kwargs needed)"
+if sys.argv[1] == "llm":
+    import bitsandbytes, peft
+    from peft import LoraConfig, get_peft_model  # noqa: F401
+    from transformers import BitsAndBytesConfig  # noqa: F401
+    print("bitsandbytes", bitsandbytes.__version__, "peft", peft.__version__, flush=True)
+    assert peft.__version__ == "0.18.0" and bitsandbytes.__version__ == "0.50.2", "pins not what Python imports"
+PY
+    if [ "$KIND" != cpu ]; then NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2; export NUM_GPUS="$NG"; fi
+    python3 -m artemotion.c5 prefetch --session "$SESSION" --out "$PACK" \
+      || { echo "FATAL model download failed (see prefetch.json)" >&2; exit 7; }
+    unset HF_TOKEN HUGGING_FACE_HUB_TOKEN || true
+    export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+    hb "setup done"
+    python3 -m artemotion.c5 session --session "$SESSION" --size smoke --out "$PACK/smoke" \
+      || { echo "SELF-SMOKE FAILED (session $SESSION): see smoke/report_c5_s$SESSION.json and smoke/ft_progress.log" >&2; exit 9; }
+    hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+    hb "self-smoke passed"
+    python3 -m artemotion.c5 session --session "$SESSION" --size full --out "$PACK"
     ;;
   harness_selftest)
     # local/CI check of the kill path: a background group and a foreground job that outlive HARD_STOP

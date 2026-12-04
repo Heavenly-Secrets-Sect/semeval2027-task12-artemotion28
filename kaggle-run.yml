@@ -1,16 +1,19 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c4-r2-s11 (VLM OOM fix, built 2026-12-04, NOT released; c4-r1 ran sessions 1-12): stage c4_round, sessions 1-12 (cycles.md C4). No separate r0 release:
-# every session starts with a self-smoke of its own arms (same code, tiny size) and exits non-zero within minutes on failure.
-#   s1 text_base s42,123 | s2 text_base s2024,7,99   (+ e5 text probe, text floor, dev fits, per-seed 3-way blends)
-#   s3 mm_base  s42,123  | s4 mm_base  s2024,7,99    (+ e5 mm probe, SigLIP / L14 image-only probes, mm floor, dev, blends)
-#   s5-s10 text_large (XLM-R-large, C1 config) CV s42/123/2024 + dev fits, 18 jobs sliced 3 per session
-#   s11 Qwen2-VL-2B LoRA rerun (exploratory; peft pinned, torchao removed) | s12 CPU: ST2 seed-42 check + ST2/ST3 rows
-# The 5-seed pre-registered verdict = `python -m artemotion.c4 merge --roots <unzipped s1..s10>` at ingest (CPU).
+# Round c5-r1 (built 2026-12-05, NOT released): stage c5_round, sessions 1-12 (cycles.md C5, PROTOCOL 2026-12-05).
+# No separate r0 release: every session first SELF-SMOKES its own arms (same code, --size smoke) and exits 9 within
+# minutes when a confirmatory family fails. Session -> arms (python -m artemotion.c5 plan):
+#   s1-s5   XLM-R-large @96: xl_plain_l96 (seeds 42/123/2024, dev s42) + xl_lare_l96 (3 seeds, dev every seed)
+#   s6-s10  AfroXLMR-large-76L + in-session TAPT @96: af_plain_tapt_l96 + af_lare_tapt_l96 (same seeds / dev rule)
+#   s11-s12 Glot500-base @96 (gl_*) and Serengeti @64, 10 African languages (se_*), plain + LARE, 3 seeds
+# c5-r2 = a SEPARATE commit whose manifest differs only in `sessions:` (and comments): sessions [13..21] (LLM screen,
+# monolingual, mmBERT, LaBSE/mDeBERTa/probes/kNN); the CPU session 22 needs its own manifest (accelerator: none).
+# Verdicts: `python -m artemotion.c5 merge --roots <unzipped c5 sessions> --c4-roots <unzipped c4-r1 s1..s10>` (CPU).
 notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: [11]          # c4-r2-s11: VLM rerun only (c4-r1 ran sessions 1-12)
-accelerator: gpu       # 2 x Tesla T4 (s12 is CPU work; one accelerator per manifest)
-internet: true         # clone the repo and the task data, download ungated models
-budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h
-est_hours: 5           # per session wall, unmeasured: s1 ~3.5, s2 ~4.5, s3 ~4, s4 ~5.5, s5-s10 ~4 (large guessed), s11 <= 9 (sized in-session), s12 ~3
+sessions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]   # c5-r1
+accelerator: gpu       # 2 x Tesla T4
+internet: true         # clone the repo and the task data, download the models once (prefetch), then offline
+budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h; planned wall <= 8.5 h
+est_hours: 8           # per session planned wall (cost table): s1-s4 7.6, s5 5.8, s6-s9 8.4, s10 6.6, s11-s12 6.9
+secrets: ["HF_TOKEN"]  # model prefetch only (gated LLMs in r2; harmless in r1); unset before any training, never printed
 setup: ""
-run: "STAGE=c4_round bash run_kaggle.sh {session}"
+run: "STAGE=c5_round bash run_kaggle.sh {session}"
