@@ -125,19 +125,61 @@ class PlanTest(unittest.TestCase):
 
 class DecideTest(unittest.TestCase):
     def _e(self, mean, sd, floor=0.55, devgain=0.01, boot=True, gate=True):
-        return {"seeds": list(c4.SEEDS5), "nested_f1": {"mean": mean, "sd": sd},
+        return {"seeds": list(c4.SEEDS5), "nested_f1": {"mean": mean, "sd": sd}, "dev_seeds": 5,
                 "vs_floor": ft.verdict(mean, sd, floor), "bootstrap_all_seeds_ci_excludes_0": boot,
                 "dev_gain_vs_floor": devgain, "cv_text_agreement_min": 1.0 if gate else 0.9, "dev_text_agreement_min": 1.0}
 
     def test_rules(self):
-        d = c4.decide({c4.PRIMARY: self._e(0.594, 0.001), c4.SECOND: self._e(0.581, 0.001)}, "text")
+        d = c4.decide({c4.PRIMARY: self._e(0.594, 0.001), c4.SECOND: self._e(0.581, 0.001)}, "text", {"pass": True})
         self.assertEqual(d["candidate"], c4.PRIMARY)
-        d = c4.decide({c4.PRIMARY: self._e(0.583, 0.001), c4.SECOND: self._e(0.581, 0.001)}, "text")
+        d = c4.decide({c4.PRIMARY: self._e(0.594, 0.001), c4.SECOND: self._e(0.581, 0.001)}, "text", {"pass": False})
         self.assertEqual(d["candidate"], c4.SECOND)
+        d = c4.decide({c4.PRIMARY: dict(self._e(0.594, 0.001), dev_seeds=4), c4.SECOND: self._e(0.581, 0.001)}, "text")
+        self.assertIsNone(d["candidate"])
         d = c4.decide({c4.PRIMARY: self._e(0.594, 0.001, devgain=-0.01), c4.SECOND: self._e(0.581, 0.001, devgain=-0.01)}, "text")
         self.assertEqual(d["candidate"], "floor")
         d = c4.decide({c4.PRIMARY: dict(self._e(0.594, 0.001), seeds=[42, 123])}, "text")
         self.assertIsNone(d["candidate"])
+
+
+class PairedCompareTest(unittest.TestCase):
+    def _rep(self, a, b):
+        return {c4.PRIMARY: {"per_seed": {str(s): {"nested_f1": x} for s, x in zip(c4.SEEDS5, a)}},
+                c4.SECOND: {"per_seed": {str(s): {"nested_f1": x} for s, x in zip(c4.SEEDS5, b)}}}
+
+    def test_paired_sd_of_differences(self):
+        b = [0.580, 0.590, 0.570, 0.585, 0.575]             # large between-seed SD, shared by both blends
+        a = [x + 0.006 + 0.0002 * i for i, x in enumerate(b)]
+        r = c4.paired_compare(self._rep(a, b), {}, n_boot=0)
+        self.assertTrue(r["exceeds_1sd"] and r["meets_min_effect"])
+        self.assertFalse(r["pass"])                          # no bootstrap -> cannot pass
+        r = c4.paired_compare(self._rep([x + 0.003 for x in b], b), {}, n_boot=0)
+        self.assertFalse(r["meets_min_effect"])
+
+
+class MultiRootTest(unittest.TestCase):
+    def _write(self, root, rel, seed, f, n=10):
+        ft._atomic_npz(Path(root) / rel / f"s{seed}_f{f}.npz", idx=np.arange(f * n, (f + 1) * n),
+                       lang_idx=np.zeros(n, int), log_prior=np.zeros((3, 8)), logp=np.zeros((n, 8)), logp_wrong=np.zeros((n, 8)))
+
+    def test_large_folds_gathered_over_six_roots(self):
+        with tempfile.TemporaryDirectory() as t:
+            roots = [Path(t) / f"s{k}" for k in range(5, 11)]
+            for k in range(6):
+                for j in c4.large_jobs(k, 6):
+                    if j["kind"] == "cv":
+                        self._write(roots[k], "cv/text_large", j["seed"], j["fold"])
+            for s in c4.SEEDS_LARGE:
+                o = c4.find_seed(roots, "cv/text_large", s)
+                self.assertEqual(len(o["idx"]), 50)
+                self.assertEqual(sorted(set(o["fold"].tolist())), [0, 1, 2, 3, 4])
+            self.assertIsNone(c4.find_seed(roots, "cv/text_large", 7))
+            (roots[0] / "cv/text_large" / "s42_f0.npz").unlink()
+            with self.assertRaises(c4.IncompleteSeed):
+                c4.find_seed(roots, "cv/text_large", 42)
+            inc = []
+            self.assertEqual(c4.seeds_available(roots, "text", ("large",), c4.SEEDS_LARGE, inc), [123, 2024])
+            self.assertEqual(len(inc), 1)
 
 
 class EndToEndReportTest(unittest.TestCase):
@@ -188,6 +230,9 @@ class EndToEndReportTest(unittest.TestCase):
         self.assertEqual(prim["dev_text_agreement_min"], 1.0)
         self.assertIn("dev_f1", prim)
         self.assertIn(rep["decision"]["candidate"], (c4.PRIMARY, c4.SECOND, "floor"))
+        self.assertEqual(prim["dev_seeds"], 5)
+        self.assertEqual(rep["primary_vs_second"]["seeds"], list(c4.SEEDS5))
+        self.assertIn("bootstrap", rep["primary_vs_second"])
 
 
 class St2ClipTest(unittest.TestCase):

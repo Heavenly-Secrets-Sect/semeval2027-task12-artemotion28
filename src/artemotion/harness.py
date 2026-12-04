@@ -25,7 +25,7 @@ from pathlib import Path
 
 MARGIN_H = 1.25          # HARD_STOP = T0 + budget - 1.25 h (the Kaggle limit is budget + 0.5 h)
 SAFETY = 1.3             # job estimate = measured prior x 1.3
-SKIP_SUFFIXES = (".pt", ".pth", ".bin", ".safetensors", ".ckpt", ".npy", ".arrow", ".parquet", ".jpg", ".jpeg", ".png")
+SKIP_SUFFIXES = (".pt", ".pth", ".bin", ".safetensors", ".ckpt", ".npy", ".arrow", ".parquet", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".tif", ".tiff")
 MAX_FILE_MB = 150        # any single bigger file is left out of a zip (results are small; caches never belong there)
 
 

@@ -193,9 +193,16 @@ case "$STAGE" in
       pip uninstall -y torchao || true   # c3-r1 s5: Kaggle torchao 0.10.0 vs peft's >= 0.16 check -> ImportError
     fi
     pip freeze > "$PACK/env.txt" 2>/dev/null || true
-    python3 -c "import torch, transformers, sklearn, pandas, scipy, PIL; print('versions torch', torch.__version__, 'transformers', transformers.__version__, 'sklearn', sklearn.__version__, 'pandas', pandas.__version__)" \
-      || { echo "FATAL core imports failed" >&2; exit 8; }
-    [ "$SESSION" = 11 ] && { python3 -c "import peft; print('peft', peft.__version__)" || { echo "FATAL peft import failed" >&2; exit 8; }; }
+    python3 - <<'PY' || { echo "FATAL core imports / versions failed" >&2; exit 8; }
+import sklearn, pandas, scipy, PIL, torch, transformers
+print("versions torch", torch.__version__, "transformers", transformers.__version__, "sklearn", sklearn.__version__, "pandas", pandas.__version__)
+v = tuple(int(x) for x in transformers.__version__.split(".")[:2])
+assert v >= (4, 46), f"transformers {transformers.__version__} < 4.46 (non-reentrant checkpointing kwargs needed)"
+PY
+    if [ "$SESSION" = 11 ]; then
+      python3 -c "from peft import LoraConfig, get_peft_model; import peft; print('peft', peft.__version__)" \
+        || { echo "FATAL peft import (LoraConfig, get_peft_model) failed" >&2; exit 8; }
+    fi
     NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2; export NUM_GPUS="$NG"
     hb "setup done"
     case "$SESSION" in

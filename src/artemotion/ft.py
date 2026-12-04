@@ -157,11 +157,9 @@ def load_encoder(name, ckpt):
         try:
             tok = AutoTokenizer.from_pretrained(ident)
             enc = AutoModel.from_pretrained(ident)
-            if ckpt:  # non-reentrant: reentrant checkpointing gives no encoder grads when inputs need no grad (Task 10)
-                try:
-                    enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
-                except TypeError:
-                    enc.gradient_checkpointing_enable()
+            if ckpt:  # non-reentrant: reentrant checkpointing gives no encoder grads when inputs need no grad (Task 10);
+                # needs transformers >= 4.35 (run_kaggle.sh asserts >= 4.46), no reentrant fallback
+                enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
             return tok, enc
         except Exception as e:  # model id / network fallback
             last = e

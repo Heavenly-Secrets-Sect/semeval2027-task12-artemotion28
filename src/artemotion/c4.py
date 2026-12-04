@@ -151,12 +151,25 @@ def bootstrap_diff(gold, pred_a, pred_b, n_boot=2000, seed=0):
 
 
 # ---------------------------------------------------------------- locating results across session roots
-def find_seed(roots, rel, seed):
-    for r in roots:
-        o = blend.load_seed(Path(r) / rel, seed)
-        if o is not None:
-            return o
-    return None
+class IncompleteSeed(RuntimeError):
+    """Some but not all folds of a seed exist across the roots: never silently dropped."""
+
+
+def find_seed(roots, rel, seed, k=ft.K_FOLDS):
+    """Pooled OOF of one seed, its folds gathered across every root (the large-model folds are spread over sessions
+    5-10). None when no fold exists anywhere; IncompleteSeed when only some folds exist."""
+    files, missing = [], []
+    for f in range(k):
+        hit = next((Path(r) / rel / f"s{seed}_f{f}.npz" for r in roots if (Path(r) / rel / f"s{seed}_f{f}.npz").exists()), None)
+        (files.append(hit) if hit is not None else missing.append(f))
+    if len(missing) == k:
+        return None
+    if missing:
+        raise IncompleteSeed(f"{rel} seed {seed}: folds {missing} missing in every root")
+    key = ("multi",) + tuple((str(p), p.stat().st_mtime_ns) for p in files)
+    if key not in blend._CACHE:
+        blend._CACHE[key] = blend._load_seed(files)
+    return blend._CACHE[key]
 
 
 def find_dev(roots, name, seed):
@@ -168,9 +181,20 @@ def find_dev(roots, name, seed):
     return None
 
 
-def seeds_available(roots, fam, comps, seeds=SEEDS5):
+def seeds_available(roots, fam, comps, seeds=SEEDS5, incomplete=None):
+    """Seeds with every component complete. A seed with partial folds of any component is listed in `incomplete`
+    (and logged), never silently skipped."""
     dirs = comp_dirs(fam)
-    return [s for s in seeds if all(find_seed(roots, dirs[c], s) is not None for c in comps)]
+    out = []
+    for s in seeds:
+        try:
+            if all(find_seed(roots, dirs[c], s) is not None for c in comps):
+                out.append(s)
+        except IncompleteSeed as e:
+            print(f"INCOMPLETE {e}", flush=True)
+            if incomplete is not None:
+                incomplete.append(str(e))
+    return out
 
 
 # ---------------------------------------------------------------- evaluation of one family (CV + dev)
@@ -179,9 +203,11 @@ def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None):
     agreement checks, verdicts. `inp` = official dev input frame (ex.dev_st1_inputs) or None."""
     dirs = comp_dirs(fam)
     rep = {"family": fam, "blends": {}}
+    preds = {}
     for bname, comps in (blends or BLENDS[fam]).items():
-        seeds = seeds_available(roots, fam, comps, SEEDS5)
-        e = {"components": list(comps), "seeds": seeds, "per_seed": {}}
+        inc = []
+        seeds = seeds_available(roots, fam, comps, SEEDS5, inc)
+        e = {"components": list(comps), "seeds": seeds, "per_seed": {}, "incomplete": inc}
         for s in seeds:
             os_ = [find_seed(roots, dirs[c], s) for c in comps]
             idx = os_[0]["idx"]
@@ -192,6 +218,7 @@ def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None):
             wrong = [o.get("logp_wrong") for o in os_]
             r = multi_blend(gold, [o["logp"] for o in os_], os_[0]["prior"], os_[0]["fold"],
                             wrong if all(x is not None for x in wrong) else None)
+            preds.setdefault(bname, {})[s] = (gold, r["nested_pred"])
             ps = {k: v for k, v in r.items() if not k.startswith("nested_pred")}
             ps["floor_f1"] = r["only_0"]   # component 0 is always the floor
             if r["nested_pred_wrong"] is not None:
@@ -215,6 +242,7 @@ def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None):
             if len(ok) >= 2:
                 e["vs_floor"] = ft.verdict(e["nested_f1"]["mean"], e["nested_f1"]["sd"], e["floor_f1"]["mean"])
             devs = [v["dev"] for v in ok if v.get("dev") and "f1" in v["dev"]]
+            e["dev_seeds"] = len(devs)
             if devs:
                 e["dev_f1"] = dict(zip(("mean", "sd"), cv.mean_sd([d["f1"] for d in devs])))
                 e["dev_floor_f1"] = devs[0]["floor_f1"]
@@ -232,8 +260,30 @@ def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None):
             if boots:
                 e["bootstrap_all_seeds_ci_excludes_0"] = bool(all(b["ci_lo"] > 0 for b in boots))
         rep["blends"][bname] = e
-    rep["decision"] = decide(rep["blends"], fam)
+    rep["primary_vs_second"] = paired_compare(rep["blends"], preds, n_boot)
+    rep["decision"] = decide(rep["blends"], fam, rep["primary_vs_second"])
     return rep
+
+
+def paired_compare(blends_rep, preds, n_boot=2000, a=PRIMARY, b=SECOND):
+    """PROTOCOL amendment 2026-12-04b: 3-way vs floor+e5 on the SAME seeds, paired. Per-seed differences of the nested
+    F1: passes when mean > SD of the differences (never below the floor SD 0.0003) AND mean >= MIN_EFFECT, and every
+    seed's painting bootstrap CI of F1(3-way) - F1(2-way) excludes 0."""
+    pa, pb = blends_rep.get(a, {}).get("per_seed", {}), blends_rep.get(b, {}).get("per_seed", {})
+    seeds = [s for s in SEEDS5 if "nested_f1" in pa.get(str(s), {}) and "nested_f1" in pb.get(str(s), {})]
+    if len(seeds) < 2:
+        return {"seeds": seeds, "pass": None}
+    d = [pa[str(s)]["nested_f1"] - pb[str(s)]["nested_f1"] for s in seeds]
+    m, sd = cv.mean_sd(d)
+    thr = max(sd, ft.FLOOR["sd"])
+    out = {"seeds": seeds, "diff_per_seed": d, "mean": m, "sd_of_diffs": sd, "exceeds_1sd": bool(m > thr),
+           "meets_min_effect": bool(m >= ft.MIN_EFFECT)}
+    if n_boot and all(s in preds.get(a, {}) and s in preds.get(b, {}) for s in seeds):
+        out["bootstrap"] = {str(s): bootstrap_diff(preds[a][s][0], preds[a][s][1], preds[b][s][1], n_boot, seed=s)
+                            for s in seeds}
+        out["bootstrap_all_seeds_ci_excludes_0"] = bool(all(x["ci_lo"] > 0 for x in out["bootstrap"].values()))
+    out["pass"] = bool(out["exceeds_1sd"] and out["meets_min_effect"] and out.get("bootstrap_all_seeds_ci_excludes_0"))
+    return out
 
 
 def dev_score(roots, fam, comps, seed, wv, inp):
@@ -264,14 +314,15 @@ def dev_score(roots, fam, comps, seed, wv, inp):
     return out
 
 
-def decide(blends_rep, fam):
+def decide(blends_rep, fam, paired=None):
     """Pre-registered decision (PROTOCOL 2026-12-04). The 3-way blend is the submission candidate of its family only if
     (1) it beats the floor (gain > 1 SD and >= 0.005, 5 seeds), (2) every seed's painting bootstrap CI vs the floor
     excludes 0, (3) the dev gain over the dev floor is > 0, (4) the decoy gate (mm) / text agreement >= 0.99 (text)
-    passes on CV and dev, and (5) it beats the floor+e5 2-way blend by > 1 SD and >= 0.005 (else the cheaper 2-way
-    blend is the candidate if it passes (1)-(4); else the floor stays). Fewer than 5 seeds -> 'incomplete'."""
+    passes on CV and dev, and (5) it beats the floor+e5 2-way blend in the PAIRED comparison (paired_compare, amendment
+    2026-12-04b) (else the cheaper 2-way blend is the candidate if it passes (1)-(4); else the floor stays). Fewer than
+    5 seeds, or dev predictions for fewer than 5 seeds -> 'incomplete'."""
     def passes(e):
-        if not e or len(e.get("seeds", [])) < 5 or "vs_floor" not in e:
+        if not e or len(e.get("seeds", [])) < 5 or "vs_floor" not in e or e.get("dev_seeds", 0) < 5:
             return None
         gate = (e.get("cv_decoy_pass_all_seeds") and e.get("dev_decoy_pass_all_seeds")) if fam == "mm" else \
             ((e.get("cv_text_agreement_min") or 0) >= 0.99 and (e.get("dev_text_agreement_min") or 0) >= 0.99)
@@ -279,12 +330,9 @@ def decide(blends_rep, fam):
                     and (e.get("dev_gain_vs_floor") or -1) > 0 and gate)
     p3, p2 = passes(blends_rep.get(PRIMARY)), passes(blends_rep.get(SECOND))
     if p3 is None:
-        return {"candidate": None, "text": "incomplete: the 3-way blend needs 5 complete seeds and dev predictions"}
-    b3, b2 = blends_rep[PRIMARY], blends_rep.get(SECOND, {})
-    v32 = None
-    if "nested_f1" in b2:
-        v32 = ft.verdict(b3["nested_f1"]["mean"], max(b3["nested_f1"]["sd"], b2["nested_f1"]["sd"]), b2["nested_f1"]["mean"])
-    if p3 and v32 and v32["beats_floor"]:
+        return {"candidate": None, "text": "incomplete: the 3-way blend needs 5 complete seeds and dev predictions for all 5"}
+    v32 = paired or {}
+    if p3 and v32.get("pass"):
         return {"candidate": PRIMARY, "vs_2way": v32, "text": "3-way blend passes every rule and beats floor+e5"}
     if p2:
         return {"candidate": SECOND, "vs_2way": v32, "text": "3-way does not beat floor+e5 by the rule (or fails a gate); floor+e5 passes"}
@@ -732,8 +780,13 @@ def cmd_merge(a):
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "report_c4_merged.json").write_text(json.dumps(rep, indent=1, default=_jsonable))
+    inc = [x for fam in ("text", "mm") for e in rep[fam]["blends"].values() for x in e.get("incomplete", [])]
     for fam in ("text", "mm"):
         print(fam, json.dumps(rep[fam]["decision"], default=_jsonable))
+    if inc:
+        print("FAIL merge: incomplete seeds (partial folds):\n  " + "\n  ".join(inc), flush=True)
+        return 2
+    return 0
 
 
 # ---------------------------------------------------------------- session 12 (CPU): ST2 seed-42 check, ST2/ST3 rows
