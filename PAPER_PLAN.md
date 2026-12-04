@@ -35,6 +35,8 @@ from C1, and the ST2/ST3 ablations. All of these inputs are DONE or zero-GPU, so
 encoder with the TF-IDF+CLIP floor. It becomes "the system" only if it beats the mm floor by more than 1 SD with a paired CI
 that excludes 0. Otherwise it is reported as an analysis row.
 
+**Update 2026-12-04 (after c2-r3 / c3-r1, results seen):** the pre-registered H1b holds: every dense model is below the TF-IDF floor alone, yet the nested OOF blends beat the floors by +.02-.03 (5 seeds, bootstrap CI > 0), so the paper becomes PARADIGM COMPARISON + COMPLEMENTARITY ("sparse and dense views are complementary; neither fine-tuning nor the image is what helps"). The 3-way blend is exploratory until c4-r1 confirms it. H2a (image helps) is weak: +.003 at most once blended.
+
 **Working title:** "*<Team>* at SemEval-2027 Task 12: Light Frozen-Feature Models vs. Fine-Tuned Encoders, and When the
 Painting Helps across 28 Languages"
 
@@ -96,22 +98,22 @@ Painting Helps across 28 Languages"
 
 | # | System | Status |
 |---|---|---|
-| 1 | Language prior (majority per language) | BUILT c3-r1 s6 (`lang_prior`, 5 seeds) |
+| 1 | Language prior (majority per language) | DONE c3-r1 s6: CV .0661±.0001 (5 seeds) |
 | 2 | Official XLM-R + ViT concat (quoted dev 0.550 / 0.535) | DONE (quoted from the README, not reproduced; footnote) |
 | 3 | Starter-kit SVM (+CLIP) | DONE C0: dev 0.5306 / 0.5291 |
 | 4 | **Sparse classical floor**: per-language TF-IDF (char+word) LR, + CLIP B/32 for mm | DONE C0: CV .5514±.0003 / .5532±.0003; dev .5592 / .5645; decoy 684 vs 391 |
-| 5 | Frozen dense multilingual encoder (multilingual-e5-large, LaBSE, XLM-R-large/base) + linear probe per language and pooled, + CLIP B/32 | BUILT c3-r1 s3 (`fe_*`, 16 arms, one row chosen by CV, selection disclosed) |
+| 5 | Frozen dense multilingual encoder (multilingual-e5-large, LaBSE, XLM-R-large/base) + linear probe per language and pooled, + CLIP B/32 | DONE c3-r1 s3: chosen fe_e5l_perlang (16 arms, disclosed): CV text .5379±.0006 / mm .5350±.0007 (5 seeds), dev .5416 / .5453; decoy CV 17304/11154, dev 900/554 (p 5e-20); agreement 1.0. Below the floor alone |
 | 6 | XLM-R-base fine-tune, C1 config (lr 3e-5, 3 epochs; FiLM CLIP for mm) | DONE C1: .5293±.0012 / .5435±.0012; dev .5366 / .5605 |
-| 7 | XLM-R-base fine-tune, corrected (lr 1e-5, 2 epochs, inner early stopping) | BUILT c2-r3 (`text_lr1e-5` s1, `mm_lr1e-5` s2; c2-r2 was killed with no output) |
-| 8 | Nested OOF blend: fine-tune × floor (also frozen encoder × floor) | BUILT c2-r3 / c3-r1 s3 (computed in-session) |
-| 9 | **Submitted system** (chosen by the PROTOCOL rule; refit on train+val) | TODO c3-r1 final fits; test 17-31 Jan |
+| 7 | XLM-R-base fine-tune, corrected (lr 1e-5, 2 epochs, inner early stopping) | DONE c2-r3: CV text .4660±.0014 / mm .4984±.0012 (5 seeds; under-fits, best epoch = last in 25/25); decoy CV 17092/8785; agreement 1.0; about 15.4 GPU-h. No dev |
+| 8 | Nested OOF blend: fine-tune × floor (also frozen encoder × floor) | DONE (CV only, dev TODO): ft(lr1e-5)×floor text .5744±.0004 / mm .5776±.0007 (+.023/+.025, 5 seeds, bootstrap CI > 0, decoy 14557/8125); e5×floor text .5808±.0004 / mm .5747±.0011; exploratory local: C1 ft×floor .5843 / .5884, floor+e5+C1 ft .5935 / .5934 (1 seed). C2 verdict NOT KILLED |
+| 9 | **Submitted system** (chosen by the PROTOCOL rule; refit on train+val) | TODO: candidate = 3-way blend; needs c4-r1 (5 seeds, dev check, decoy) + final fits; test 17-31 Jan |
 
 Rows added for the big round (2026-12-03 night, BUILT, all marked in PROTOCOL as exploratory unless noted):
-| 5b | Image-encoder swap in the floor: TF-IDF + CLIP L/14, B/32+L/14, multilingual SigLIP image block | BUILT c3-r1 s4 (exploratory) |
-| 5c | Multilingual SigLIP text tower (+ B/32 / L/14 / SigLIP image; + text x image interaction) linear probe | BUILT c3-r1 s4 (exploratory) |
-| 10 | LoRA VLM (Qwen2-VL-2B-Instruct, mm and text, 1 seed, fold 0, sub-sampled; paired with the floor on the same rows) | BUILT c3-r1 s5 (exploratory) |
-| ST2 | Annotator-aware shrinkage, language-similarity anomaly, boosted trees | BUILT c3-r1 s6 (exploratory) |
-| — | Floor rerun (noise; seeds 42/123/2024 reproduce C0, + 7/99) | BUILT c3-r1 s6 |
+| 5b | Image-encoder swap in the floor: TF-IDF + CLIP L/14, B/32+L/14, multilingual SigLIP image block | DONE c3-r1 s4 (expl.): .5545 / .5553 / .5546 vs .5532 (< MIN_EFFECT); decoy pass |
+| 5c | Multilingual SigLIP text tower (+ B/32 / L/14 / SigLIP image; + text x image interaction) linear probe | DONE c3-r1 s4 (expl.): .29-.42 alone, blends +.0005-.0033 (fail); decoy pass, agreement 1.0 |
+| 10 | LoRA VLM (Qwen2-VL-2B-Instruct, mm and text, 1 seed, fold 0, sub-sampled; paired with the floor on the same rows) | FAILED c3-r1 s5: smoke skip, peft needs torchao >= 0.16, Kaggle has 0.10.0 (fix: uninstall torchao); rerun optional |
+| ST2 | Annotator-aware shrinkage, language-similarity anomaly, boosted trees | DONE c3-r1 s6 (expl.): gbm .6583 (-.0019, inside SD); shrink_n .6759, shrink_sim .6920 (seed-42 blow-up, check) |
+| — | Floor rerun (noise; seeds 42/123/2024 reproduce C0, + 7/99) | DONE c3-r1 s6: text .5512±.0005, mm .5528±.0009 (5 seeds); 3-seed means reproduce C0 |
 
 Row 5 is the only new pre-registered paradigm. It is cheap (about 1 GPU-h to embed) and answers the question a reviewer will ask: is
 TF-IDF beating "fine-tuning" or beating "dense representations"? (2026-12-03 night: the owner asked for an exploratory 1-seed LoRA VLM row, Qwen2-VL-2B, c3-r1 s5; the full-size VLM below stays dropped.) A LoRA VLM (Qwen2.5-VL) is **dropped**: it costs 25-40
@@ -133,13 +135,13 @@ GPU-h, above the 15-25 GPU-h left, and the paper does not need it. Mention it in
 ## 6. Ablation and analysis tables / figures
 | ID | Content | RQ | Status |
 |---|---|---|---|
-| T3 | ST3 ablation: B/32 vs L/14 vs concatenation; shared-only vs language-specific weights; lambda grid (disclosed) | RQ3 / H3b | DONE C0 (b32 .4321, l14 .4340, cat .4422); shared-only / language-only BUILT c3-r1 s6; SigLIP and B/32+L/14+SigLIP BUILT c3-r1 s4 (exploratory) |
+| T3 | ST3 ablation: B/32 vs L/14 vs concatenation; shared-only vs language-specific weights; lambda grid (disclosed) | RQ3 / H3b | DONE: C0 (b32 .4321, l14 .4340, cat .4422); shared-only .3390 (-.103, CI [-.115,-.092]) -> H3 supported; lang-only .4333; SigLIP .4315, cat3 .4444 (+.0022, CI [-.0002,+.0046], expl.) |
 | T4 | ST2 ablation: source+prior blend vs anomaly shrinkage vs + per-target slopes (.6553, not adopted: inside 1 SD) | RQ3 / H3a | DONE C0 |
-| T5 | ST1 fine-tune diagnostics: lr/epoch (C1 vs C2), held-out NLL per epoch, seed ensemble (.5560 exploratory), mm×text blend (.5501) | RQ1 | C1 + local DONE; per-epoch NLL BUILT c2-r3 |
-| F1 | Per-language mm-text gain for floor vs fine-tune (28 bars), sorted by training size; Spearman correlation with the language's training rows | RQ2 / H2b | C1 half DONE; floor per-language F1 BUILT c3-r1 s6 (floor rerun) and c2-r3 |
-| F2 | ST2 heatmap: which source languages reduce the target's log loss (source × target), grouped by language family / region | RQ3 | BUILT c3-r1 s6 (`st2_anomaly_corr.csv`, `st2_pair_gain.csv`) |
-| T6 | Decoy analysis: real vs wrong wins, F1 with wrong images, per paradigm | RQ2 | DONE C0/C1; c2 blend BUILT c2-r3; frozen encoders, image encoders and VLM BUILT c3-r1 (CV + dev decoys) |
-| T7 | Cost: GPU-h and wall time per paradigm | RQ1 | DONE C0/C1 (0 vs about 18 T4-GPU-h); c2-r3 / c3-r1 BUILT (job_times.jsonl per session) |
+| T5 | ST1 fine-tune diagnostics: lr/epoch (C1 vs C2), held-out NLL per epoch, seed ensemble (.5560 exploratory), mm×text blend (.5501) | RQ1 | DONE: c2-r3 val loss text 1.18->1.11, mm 1.13->1.06 over 2 epochs, still falling (under-fit) |
+| F1 | Per-language mm-text gain for floor vs fine-tune (28 bars), sorted by training size; Spearman correlation with the language's training rows | RQ2 / H2b | DATA DONE (floor per-language F1 in c3-r1 s6 report, fine-tune OOF in c2-r3); figure + Spearman TODO (CPU) |
+| F2 | ST2 heatmap: which source languages reduce the target's log loss (source × target), grouped by language family / region | RQ3 | DATA DONE c3-r1 s6 (25 targets, 530 pairs, mean gain .196 bits); figure TODO (CPU) |
+| T6 | Decoy analysis: real vs wrong wins, F1 with wrong images, per paradigm | RQ2 | DONE C0-C3 (all mm arms and blends pass, CV p < 1e-150; dev for s3/s4 pairs); VLM missing (s5 failed) |
+| T7 | Cost: GPU-h and wall time per paradigm | RQ1 | DONE: C1 ~18, c2-r3 ~15.4, c3-r1 ~23.4 T4-GPU-h (frozen encoders ~7, probes/floors mostly CPU) |
 
 ## 7. Trial submission (development phase, open now until 16 Jan 07:00 GMT+7)
 - **What:** the C0 floor zips that already exist (`outputs/baseline`: st1_dev.zip with both runs, st2_dev.zip, st3_dev.zip).
