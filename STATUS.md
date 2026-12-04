@@ -32,7 +32,8 @@ Last updated: 2026-12-04 (c4-r1 ingested: 11/12 sessions exit 0, s11 VLM OOM, re
 - ST2/ST3 stay at the C0 floors.
 
 ## Open questions and unverified items (for the user, from Codabench 18466/18467/18468)
-- **Unverified**, please read and tell me: (1) maximum submissions per day and in total, in development and in evaluation, per subtask; (2) tie-break rule; (3) is using pretrained LLMs/VLMs, extra data (other emotion corpora, translation models) allowed, and must it be declared; (4) ST3 exact deadline and whether the ST3 test file appears before 10 Jan; (5) is the ST1 multimodal run excluded from ranking if the decoy gate fails; (6) the one team account to register.
+- **Codabench trial (2026-12-04, owner, C0 floor zips outputs/baseline/st{1,2,3}_dev.zip): scorer agreement VERIFIED.** ST1 0.5645 (= our f1_mm .5645), ST2 0.7260 (= our seed-42 logloss .7260), ST3 contrast 0.4488 (= ours .4488). Development limits: 5 submissions/day, 100 total per subtask. Leaderboard leaves out languages with < 50 captions (ST1) / few partners (ST2, ST3). The first ST2/ST3 uploads failed only because they went to the ST1 competition (18466).
+- **Unverified**, please read and tell me: (1) submission limits in the EVALUATION phase (dev = 5/day, 100 total); (2) tie-break rule; (3) is using pretrained LLMs/VLMs, extra data (other emotion corpora, translation models) allowed, and must it be declared; (4) ST3 exact deadline and whether the ST3 test file appears before 10 Jan; (5) is the ST1 multimodal run excluded from ranking if the decoy gate fails; (6) the one team account to register.
 - PROTOCOL.md final-submission rules are not frozen beyond what is already there.
 
 ## c2-night-001 failed at the smoke gate (2026-12-03)
