@@ -32,6 +32,16 @@ def load_encoder(hf_id, ckpt):
     return tok, enc
 
 
+def check_ids(ids, n_vocab, arm=""):
+    """Token ids must index the embedding matrix: an out-of-range id is a device-side assert on the GPU that poisons
+    the worker's CUDA context and fails every later job of the lane (s19: 15 monolingual tokenizers never run)."""
+    if n_vocab is None or not ids:
+        return
+    mx = max((max(s) for s in ids if len(s)), default=-1)
+    if mx >= n_vocab:
+        raise ValueError(f"[{arm}] tokenizer id {mx} >= embedding rows {n_vocab} (tokenizer / model mismatch)")
+
+
 class EncRunner:
     """One arm (spec from c5.ARMS: hf, max_len, lare, ckpt, strip_zw) for one process."""
 
@@ -44,6 +54,7 @@ class EncRunner:
         self.lare = bool(spec.get("lare"))
         self.tok = None
         self.segment = None   # optional word segmenter (PhoBERT: VnCoreNLP), list[str] -> list[str]
+        self.n_vocab = None   # rows of the encoder's input embedding (set by build)
 
     def norm(self, captions):
         caps = [lare.nfc(c, self.spec.get("strip_zw", False)) for c in captions]
@@ -54,7 +65,9 @@ class EncRunner:
             from transformers import AutoTokenizer
             self.tok = AutoTokenizer.from_pretrained(self.hf)
         enc = self.tok(self.norm(captions), truncation=True, max_length=self.max_len, add_special_tokens=True)
-        return enc["input_ids"]
+        ids = enc["input_ids"]
+        check_ids(ids, self.n_vocab, self.arm)
+        return ids
 
     def pad_id(self):
         p = self.tok.pad_token_id
@@ -63,6 +76,8 @@ class EncRunner:
     def build(self, dev):
         tok, enc = load_encoder(self.hf, self.spec.get("ckpt", False))
         self.tok = tok
+        emb = enc.get_input_embeddings() if hasattr(enc, "get_input_embeddings") else None
+        self.n_vocab = int(emb.num_embeddings) if emb is not None and hasattr(emb, "num_embeddings") else None
         return lare.make_net(enc, len(self.langs), self.lare).to(dev)
 
     def optimizer(self, net, total, cfg=RECIPE):
@@ -106,7 +121,7 @@ class EncRunner:
         scaler = torch.amp.GradScaler("cuda", enabled=use_amp, init_scale=cfg["init_scale"])
         pad = self.pad_id()
         net.train()
-        bad, step, t0 = 0, 0, time.time()
+        bad, step, t0, skipped = 0, 0, time.time(), 0
         ep_losses, first, grad_ok = [], [], False
         for ep in range(cfg["epochs"]):
             perm = rng.permutation(n)
@@ -136,8 +151,11 @@ class EncRunner:
                     if not grad_ok and step < GRAD_CHECK_STEPS:
                         grad_ok = any(p.grad is not None and float(p.grad.abs().sum()) > 0 for p in net.enc.parameters())
                     torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                    sc = scaler.get_scale() if use_amp else 1.0
                     scaler.step(opt)
                     scaler.update()
+                    if use_amp and scaler.get_scale() < sc:   # inf/NaN gradients: GradScaler skipped this step
+                        skipped += 1
                     opt.zero_grad(set_to_none=True)
                     sched.step()
                     step += 1
@@ -148,7 +166,8 @@ class EncRunner:
                 break
         if stats is not None:
             st = dict(epoch_loss=ep_losses, first_loss=float(np.mean(first)) if first else float("nan"), steps=step,
-                      nonfinite_batches=bad, secs=time.time() - t0, enc_grad_ok=grad_ok, n_fit=int(n))
+                      nonfinite_batches=bad, secs=time.time() - t0, enc_grad_ok=grad_ok, n_fit=int(n),
+                      skipped_steps=skipped, lare=self.lare)
             if self.lare:
                 st.update(beta=net.beta().detach().cpu().numpy().tolist(),
                           bias_lang_absmean=float(net.bias_lang.detach().abs().mean()))

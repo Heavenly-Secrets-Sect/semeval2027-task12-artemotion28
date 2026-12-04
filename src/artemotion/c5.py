@@ -296,6 +296,12 @@ def train_ok(stats, size):
         return False, f"final-epoch loss {el[-1]:.4f} >= {lim}"
     if not stats.get("enc_grad_ok"):
         return False, "the encoder / adapters never received a gradient"
+    if size == "full":   # 'a fold that never trained': the LARE start (= the floor) can already be below the limit
+        steps, sk = int(stats.get("steps") or 0), int(stats.get("skipped_steps") or 0)
+        if steps and sk > 0.5 * steps:
+            return False, f"GradScaler skipped {sk}/{steps} optimiser steps (fp16 overflow): the model barely trained"
+        if stats.get("lare") and not el[-1] < stats["first_loss"]:
+            return False, f"LARE combined loss did not fall below its start ({el[-1]:.4f} >= {stats['first_loss']:.4f})"
     return True, f"final-epoch loss {el[-1]:.4f} < {lim}"
 
 
@@ -450,7 +456,8 @@ def cmd_anchors(a):
         tr = train_frame(w, size)
         langs = langs_of(w)
         folds = {}
-        tasks = anchor_tasks(lanes_for(int(a.session), size))
+        dropped = dropped_arms(out)   # arms dropped by prefetch / the smoke: no CPU time for their anchors
+        tasks = anchor_tasks([[j for j in lane if j["arm"] not in dropped] for lane in lanes_for(int(a.session), size)])
         ck = harness.JobClock(out / "job_times.jsonl", {"anchor": 600.0, "floor": 120.0, "devfloor": 150.0})
         for kind, seed, f in tasks:
             if size == "full" and not ck.can_start(kind):
@@ -568,6 +575,25 @@ def drop_arm(out, arm, why):
     tmp = Path(out) / f".dropped.{os.getpid()}.tmp"
     tmp.write_text(json.dumps(d, indent=1))
     os.replace(tmp, Path(out) / "dropped_arms.json")
+
+
+CONF_DROP = "CONFIRMATORY backbone failed"
+
+
+def drop_backbone(out, arm, why):
+    """A confirmatory smoke / download failure drops BOTH cells of that backbone (H5a needs the pair), so a session
+    holding two confirmatory backbones (s11-s12: Glot500 + Serengeti) keeps the other one. The session still exits
+    non-zero (report(): every confirmatory arm dropped -> smoke fails; any dropped -> full run fails)."""
+    bb = ARMS[arm].get("backbone")
+    for a in (CELL[bb] if bb in CELL else (arm,)):
+        drop_arm(out, a, f"{CONF_DROP} ({arm}): {why}")
+
+
+def conf_state(out, arms):
+    """(confirmatory arms of the list, those still live)."""
+    conf = [a for a in arms if is_confirmatory(a)]
+    d = dropped_arms(out)
+    return conf, [a for a in conf if a not in d]
 
 
 def hf_path_of(ctx, arm):
@@ -1132,10 +1158,13 @@ def cmd_worker(a):
             if isinstance(e, harness.Deadline):
                 break
             if size == "smoke":
-                if is_confirmatory(j["arm"]) or j["kind"] == "tapt":
+                if j["kind"] == "tapt":
                     failed_conf += 1
                     break
-                drop_arm(out, j["arm"], f"smoke: {type(e).__name__}: {str(e)[:300]}")
+                if is_confirmatory(j["arm"]):   # the other confirmatory backbone of the session (if any) goes on
+                    drop_backbone(out, j["arm"], f"smoke: {type(e).__name__}: {str(e)[:300]}")
+                else:
+                    drop_arm(out, j["arm"], f"smoke: {type(e).__name__}: {str(e)[:300]}")
         harness.heartbeat(f"[worker] end {job_id(j)}", log, i + 1, len(jobs))
         harness.partial_zip(out if size == "full" else out.parent)
     sys.exit(1 if failed_conf else 0)
@@ -1232,14 +1261,17 @@ def report(out, k, size):
         rep["arms"][arm] = e
         conf = is_confirmatory(arm) or any(j["kind"] == "tapt" for j in js)
         if arm in dropped:
-            lines.append(f"{'SMOKE ' if size == 'smoke' else ''}DROPPED (exploratory) {arm}: {dropped[arm][:200]}")
+            lines.append(f"{'SMOKE ' if size == 'smoke' else ''}DROPPED ({'CONFIRMATORY' if conf else 'exploratory'}) "
+                         f"{arm}: {dropped[arm][:200]}")
             continue
         ok = len(done) + len(skipped) == len(js)
         if size == "smoke" and "smoke_checks" in e:
             ok = ok and e["smoke_checks"].get("ok", False)
         lines.append(f"{'SMOKE ' if size == 'smoke' else ''}{'PASS' if ok else 'FAIL'} {arm}: {len(done)}/{len(js)} jobs"
                      + (f" ({len(skipped)} skipped by K1/K3)" if skipped else ""))
-        if not ok and (conf or size == "full"):
+        if not ok and size == "smoke" and is_confirmatory(arm):
+            drop_backbone(out, arm, "smoke: incomplete " + json.dumps(e.get("smoke_checks", {}))[:300])
+        elif not ok and (conf or size == "full"):
             rc = 1 if conf or size == "smoke" else rc
         if not ok and size == "smoke" and not conf:
             drop_arm(out, arm, "smoke: incomplete " + json.dumps(e.get("smoke_checks", {}))[:300])
@@ -1247,6 +1279,12 @@ def report(out, k, size):
     if not live:
         lines.append("FAIL: every arm of the session was dropped")
         rc = 1
+    conf_all, conf_live = conf_state(out, arms)
+    if conf_all and len(conf_live) < len(conf_all):
+        lost = sorted(set(conf_all) - set(conf_live))
+        lines.append(f"FAIL: confirmatory arms dropped {lost}" + (f"; continuing with {conf_live}" if conf_live else ""))
+        if size == "full" or not conf_live:   # smoke: fail only when no confirmatory backbone is left
+            rc = 1
     for bb in ("xl", "af", "gl", "se"):
         st = k1_state(out, bb)
         if st:
@@ -1428,14 +1466,19 @@ def cmd_prefetch(a):
         except Exception as e:  # noqa: BLE001
             res[hf] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"}
             arms_ = [x for x in arms if x]
-            conf = [x for x in arms_ if is_confirmatory(x)] or (not arms_)
-            if conf:
+            if not arms_:   # a shared model (e5 for K3 / the probes)
                 fatal.append(hf)
             for x in arms_:
-                drop_arm(out / "smoke", x, f"download failed: {res[hf]['error']}")
+                if is_confirmatory(x):
+                    drop_backbone(out / "smoke", x, f"download failed: {res[hf]['error']}")
+                else:
+                    drop_arm(out / "smoke", x, f"download failed: {res[hf]['error']}")
         print(f"prefetch {hf}: {'ok' if res[hf]['ok'] else 'FAILED ' + res[hf]['error']}", flush=True)
     (out / "prefetch.json").write_text(json.dumps(res, indent=1))
     live = [x for x in session_arms(k) if x not in dropped_arms(out / "smoke")]
+    conf_all, conf_live = conf_state(out / "smoke", session_arms(k))
+    if conf_all and not conf_live:
+        fatal.append("every confirmatory backbone of the session")
     if fatal or not live:
         print(f"FATAL prefetch: confirmatory / shared models failed {fatal} or no arm left", flush=True)
         return 7
@@ -1769,6 +1812,10 @@ def cmd_merge(a):
                              for s, v in p["per_seed"].items()}
     rep["expl_added_to_b3"] = adds
     rep["llm_selection"] = select_llm(adds)
+    for arm in [a for a in ARMS if is_confirmatory(a)]:   # a pre-registered r1 seed absent from EVERY root
+        for s in SEEDS3:
+            if M.seed(arm, s) is None:
+                M.incomplete.append(f"cv/{arm} seed {s}: no fold in any root")
     rep["incomplete"] = sorted(set(M.incomplete))
     (out / "report_c5_merged.json").write_text(json.dumps(rep, indent=1, default=c4._jsonable))
     for key in ("H5a", "H5b", "H5c_text", "H5c_mm"):

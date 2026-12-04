@@ -192,6 +192,16 @@ class EncRunnerTest(unittest.TestCase):
         ok, why = c5.train_ok(dict(st, epoch_loss=[1.0]), "full")
         self.assertTrue(ok, why)
 
+    def test_out_of_range_token_ids_fail_before_the_gpu(self):
+        # checker fix: an id >= embedding rows is a CUDA device-side assert that poisons the worker's lane
+        enc5.check_ids([[1, 5, 63]], 64)
+        with self.assertRaises(ValueError):
+            enc5.check_ids([[1, 5, 64]], 64, "mono_x")
+        r = self.runner(False)
+        r.n_vocab = 4   # FakeTok gives ids up to 5 for "zzzz"
+        with self.assertRaises(ValueError):
+            r.tokenize(["zzzz"])
+
     def test_lare_fit_rejects_missing_anchor(self):
         with self.assertRaises(ValueError):
             self.runner(True).fit(frame(20), 42, self.tmp.name, anchor=None, max_steps=1, deadline=False)
@@ -442,6 +452,45 @@ class KillRuleTest(unittest.TestCase):
         lp = np.log(np.full((100, 8), 1 / 8))
         lp[:, 0] += 1
         self.assertFalse(c5.pred_ok(lp, "full")[0])
+
+    def test_sanity_catches_a_fold_that_never_trained(self):
+        # checker fix: a LARE model starts AT the floor, whose loss can already be < 1.5; it must have moved
+        ok = {"epoch_loss": [1.2], "first_loss": 1.4, "enc_grad_ok": True, "steps": 100, "skipped_steps": 0, "lare": True}
+        self.assertTrue(c5.train_ok(ok, "full")[0])
+        self.assertFalse(c5.train_ok(dict(ok, epoch_loss=[1.41]), "full")[0])          # LARE stuck at the floor
+        self.assertTrue(c5.train_ok(dict(ok, epoch_loss=[1.41], lare=False), "full")[0])
+        self.assertFalse(c5.train_ok(dict(ok, skipped_steps=60), "full")[0])          # fp16 overflow skips
+        self.assertTrue(c5.train_ok(dict(ok, epoch_loss=[1.41], skipped_steps=60), "smoke")[0])
+
+    def test_confirmatory_failure_drops_only_its_backbone(self):
+        # checker fix: s11-s12 hold two confirmatory backbones; a Serengeti failure must not kill Glot500
+        with tempfile.TemporaryDirectory() as d:
+            c5.drop_backbone(d, "se_lare_l64_afr", "boom")
+            arms = c5.session_arms(11)
+            conf, live = c5.conf_state(d, arms)
+            self.assertEqual(sorted(live), ["gl_lare_l96", "gl_plain_l96"])
+            self.assertEqual(set(c5.dropped_arms(d)), {"se_lare_l64_afr", "se_plain_l64_afr"})
+            self.assertTrue(all(v.startswith(c5.CONF_DROP) for v in c5.dropped_arms(d).values()))
+            j = c5.J("cv", "se_plain_l64_afr", 42, 0)
+            ctx = type("Ctx", (), {"out": Path(d), "size": "full"})()
+            self.assertIsNone(c5.resolve(ctx, j)[0])
+            self.assertEqual(c5.resolve(ctx, c5.J("cv", "gl_plain_l96", 42, 0))[0]["arm"], "gl_plain_l96")
+
+    def test_prefetch_failure_of_one_confirmatory_backbone(self):
+        import huggingface_hub
+
+        def fake_dl(repo, **kw):
+            if repo == "UBC-NLP/serengeti":
+                raise OSError("401")
+
+        api = type("A", (), {"list_repo_files": lambda self, r: ["model.safetensors"]})
+        with mock.patch.object(huggingface_hub, "HfApi", api), mock.patch.object(huggingface_hub, "snapshot_download", fake_dl):
+            with tempfile.TemporaryDirectory() as d:
+                self.assertEqual(c5.cmd_prefetch(type("a", (), {"session": "11", "out": d})()), 0)
+                self.assertEqual(set(c5.dropped_arms(Path(d) / "smoke")), {"se_lare_l64_afr", "se_plain_l64_afr"})
+            fail_all = lambda repo, **kw: (_ for _ in ()).throw(OSError("down"))
+            with mock.patch.object(huggingface_hub, "snapshot_download", fail_all), tempfile.TemporaryDirectory() as d:
+                self.assertEqual(c5.cmd_prefetch(type("a", (), {"session": "1", "out": d})()), 7)
 
 
 class DeadlineTest(unittest.TestCase):

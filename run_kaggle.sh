@@ -251,6 +251,9 @@ PY
     # (gated LLMs), then the token is unset and the hub is offline. `pip freeze` -> env.txt.
     export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false ARTEMOTION_CACHE="/kaggle/temp/cache"
     export HF_HOME="${HF_HOME:-/kaggle/temp/hf}" TAPT_DIR="/kaggle/temp/tapt" VNCORENLP_DIR="/kaggle/temp/vncorenlp"
+    # Task 4 c2-r2 s5-s7: transformers 5.x kernelizes layers with Hub kernels unless USE_HUB_KERNELS is false, which
+    # fails under HF_HUB_OFFLINE (Llama rotary). The c4-r1 image has no `kernels` package, but never rely on that.
+    export USE_HUB_KERNELS=0
     KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-22" >&2; exit 4; }
     echo "c5 session $SESSION kind $KIND"
     [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
