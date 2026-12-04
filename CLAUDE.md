@@ -27,3 +27,5 @@ This repo is public: never write private information (accounts, teammates, crede
 
 ## Links
 - Project registry: ~/Desktop/Workspace/PROJECTS.md
+
+**Kaggle 12 h rule (owner, 2026-12-04):** a session that has started keeps running until Kaggle's 12 h cap even if the account's weekly GPU quota reaches 0 during the run; quota only has to be > 0 when the session is launched. Plan by the 12 h cap, not by the remaining quota: `budget_hours` up to 11.5 (bot maximum; Kaggle limit = budget + 0.5 h = 12 h), harness hard stop = start + (budget - 1.25) h = 10.25 h, so up to ~10 h of planned work per session. Before a weekly quota reset, fill every account that still has positive quota with 2 sessions; extra sessions queue and launch as slots free up.
