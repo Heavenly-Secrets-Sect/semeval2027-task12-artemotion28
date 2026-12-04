@@ -79,9 +79,9 @@ def st2_model(spec):
     if m == "blend":
         return st2.Blend()
     if m == "shrink_n":      # c3-r1 exploratory: annotator-aware (inferred source annotator counts)
-        return st2.ShrinkRich(spec.get("C", 1.0), sim=False, kappa=spec.get("kappa", 10.0))
+        return st2.ShrinkRich(spec.get("C", 1.0), sim=False, kappa=spec.get("kappa", 10.0), clip=spec.get("clip"))
     if m == "shrink_sim":    # c3-r1 exploratory: + language-similarity-weighted revealed anomaly
-        return st2.ShrinkRich(spec.get("C", 1.0), sim=True, kappa=spec.get("kappa", 10.0))
+        return st2.ShrinkRich(spec.get("C", 1.0), sim=True, kappa=spec.get("kappa", 10.0), clip=spec.get("clip"))
     if m == "gbm":           # c3-r1 exploratory: boosted trees on the same features
         return st2.GBMShrink(sim=True, kappa=spec.get("kappa", 10.0))
     return st2.Shrink(spec.get("C", 1.0), spec.get("slope", False))

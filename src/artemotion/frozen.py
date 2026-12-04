@@ -111,10 +111,10 @@ def lang_segments(lang_idx):
 
 def build_features(spec, text_rows, img_rows):
     """Row features of one arm before standardisation. text_rows (n, Dt) unit vectors, img_rows (n, Di) or None."""
-    parts = [text_rows]
+    parts = [text_rows] if text_rows is not None else []   # text None: image-only probe (c4 blend component)
     if spec["img"] is not None:
         parts.append(img_rows)
-        if spec.get("inter"):
+        if spec.get("inter") and text_rows is not None:
             d = min(text_rows.shape[1], img_rows.shape[1])
             parts.append(text_rows[:, :d] * img_rows[:, :d] * np.sqrt(d))
     return np.concatenate(parts, 1).astype("float32")
@@ -264,7 +264,9 @@ class Features:
         return self.img[kind]
 
     def rows(self, spec, frame, image_names=None):
-        t = np.asarray(self.text_emb(spec["text"]))[frame["caption"].astype(str).map(self.row_of).to_numpy()].astype("float32")
+        t = None
+        if spec["text"] is not None:
+            t = np.asarray(self.text_emb(spec["text"]))[frame["caption"].astype(str).map(self.row_of).to_numpy()].astype("float32")
         im = None
         if spec["img"] is not None:
             e = self.img_emb(spec["img"])
@@ -331,14 +333,15 @@ def lp_job(feats, spec, arm, tr, folds, seed, f, out, langs, dev):
     return True
 
 
-def lp_dev(feats, spec, w, langs, dev):
-    """Dev second check (train-only fit, lambda chosen on an inner split of train). Returns (labels, logp)."""
+def lp_dev(feats, spec, w, langs, dev, seed=42, return_logp=False):
+    """Dev second check (train-only fit, lambda chosen on an inner split of train). Returns (labels, stats), or
+    (labels, stats, logp over every dev input row) with return_logp (c4: per-seed inner split, seed != 42)."""
     import torch
     from . import c2
     from . import experiments as ex
     tr, _ = w.train_val(w.rows1)
     inp = ex.dev_st1_inputs(w, "dev")
-    fit_p, val_p = c2.inner_split(tr["painting"].unique(), 42, 99)
+    fit_p, val_p = c2.inner_split(tr["painting"].unique(), seed, 99)
     p, st, (mu, sd) = fit_select(feats, spec, tr[tr["painting"].isin(fit_p)].reset_index(drop=True),
                                  tr[tr["painting"].isin(val_p)].reset_index(drop=True), langs, dev)
     li = inp["language"].map({lg: i for i, lg in enumerate(langs)}).to_numpy()
@@ -348,7 +351,7 @@ def lp_dev(feats, spec, w, langs, dev):
     lp = lp_logp(p, torch.as_tensor(x, device=dev), torch.as_tensor(li, device=dev))
     prior = ft.log_prior_matrix(tr, langs)
     lab = [data.EMOTIONS[i] for i in ft.decide(lp, li, prior, ft.TAU_FROZEN)]
-    return lab, st
+    return (lab, st, lp) if return_logp else (lab, st)
 
 
 def cmd_lpworker(out, arms, seeds, gpu_label="0"):

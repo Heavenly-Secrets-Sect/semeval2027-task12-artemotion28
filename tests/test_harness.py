@@ -116,7 +116,10 @@ class RunScriptTest(unittest.TestCase):
 
     def test_manifest_budget(self):
         y = (REPO / "kaggle-run.yml").read_text()
-        self.assertIn("budget_hours: 9", y)
+        import re
+        b = float(re.search(r"^budget_hours:\s*([0-9.]+)", y, re.M).group(1))
+        self.assertLessEqual(b, 11.5)   # bot max (Kaggle limit b + 0.5 h); HARD_STOP = T0 + b - 1.25 h
+        self.assertGreaterEqual(b, 9)
 
 
 if __name__ == "__main__":

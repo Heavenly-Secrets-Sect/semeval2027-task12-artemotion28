@@ -178,6 +178,60 @@ case "$STAGE" in
       echo "less than 10 min left: report skipped (run it locally from the zip)"
     fi
     ;;
+  c4_round)
+    # C4 round 1 (c4-r1, cycles.md C4). NO separate smoke release: every session first runs a SELF-SMOKE of its own
+    # arms (same code, --size smoke, into $PACK/smoke; one PASS/FAIL line per family; non-zero exit within minutes on
+    # any failure), then the real work. Environment: nothing is upgraded; the Kaggle image's packages are used as is
+    # (the c3-r1 sessions ran on them), only s11 installs a PINNED peft and removes torchao; `pip freeze` -> env.txt.
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false ARTEMOTION_CACHE="/kaggle/temp/cache"
+    export HF_HOME="${HF_HOME:-/kaggle/temp/hf}"
+    unset HF_TOKEN HUGGING_FACE_HUB_TOKEN || true          # every model of this round is ungated
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
+    if [ "$SESSION" = 11 ]; then
+      pip install -q "peft==${PEFT_VERSION:-0.18.0}" || { echo "FATAL peft install failed" >&2; exit 7; }
+      pip uninstall -y torchao || true   # c3-r1 s5: Kaggle torchao 0.10.0 vs peft's >= 0.16 check -> ImportError
+    fi
+    pip freeze > "$PACK/env.txt" 2>/dev/null || true
+    python3 -c "import torch, transformers, sklearn, pandas, scipy, PIL; print('versions torch', torch.__version__, 'transformers', transformers.__version__, 'sklearn', sklearn.__version__, 'pandas', pandas.__version__)" \
+      || { echo "FATAL core imports failed" >&2; exit 8; }
+    [ "$SESSION" = 11 ] && { python3 -c "import peft; print('peft', peft.__version__)" || { echo "FATAL peft import failed" >&2; exit 8; }; }
+    NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2; export NUM_GPUS="$NG"
+    hb "setup done"
+    case "$SESSION" in
+      [1-9]|10)
+        python3 -m artemotion.c4 session --session "$SESSION" --size smoke --out "$PACK/smoke" \
+          || { echo "SELF-SMOKE FAILED (session $SESSION): see smoke/ft_progress.log" >&2; exit 9; }
+        hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+        hb "self-smoke passed"
+        python3 -m artemotion.c4 session --session "$SESSION" --size full --out "$PACK"
+        ;;
+      11)
+        CUDA_VISIBLE_DEVICES=0 python3 -m artemotion.c4 vlmsmoke --out "$PACK" \
+          || { echo "SELF-SMOKE FAILED (VLM): see vlm/plan.json" >&2; exit 9; }
+        hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+        bg_start "${CPU_ENV[@]}" python3 -m artemotion.c3 cpu --session 5 --out "$PACK" --jobs 2
+        CPU_PID=${BG_PIDS[-1]}
+        python3 -m artemotion.c3 gpu --session 5 --out "$PACK" || echo "WARN vlm part exited non-zero"
+        bg_wait "$CPU_PID"
+        python3 -m artemotion.c3 report --session 5 --out "$PACK" || { echo "FATAL VLM report failed" >&2; exit 10; }
+        python3 - "$PACK" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1] + "/report_c3_s5.json"))["vlm"]
+print("VLM report:", json.dumps(r)[:800])
+ok = any(v.get("f1_tau0.5") is not None for v in r.get("arms", {}).values())
+sys.exit(0 if ok else 10)
+PY
+        ;;
+      12)
+        env OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 python3 -m artemotion.c4 cpu --size smoke --out "$PACK/smoke" \
+          || { echo "SELF-SMOKE FAILED (cpu)" >&2; exit 9; }
+        hb "self-smoke passed"
+        env OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4 python3 -m artemotion.c4 cpu --size full --out "$PACK"
+        ;;
+      *) echo "c4_round has sessions 1-12" >&2; exit 4 ;;
+    esac
+    ;;
   harness_selftest)
     # local/CI check of the kill path: a background group and a foreground job that outlive HARD_STOP
     bg_start sleep 3000

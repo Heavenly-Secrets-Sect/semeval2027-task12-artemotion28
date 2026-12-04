@@ -9,6 +9,7 @@ per-language prior of the fit set), exactly the decision rule of the floors.
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from scipy.special import logsumexp
 
 from . import data, metrics
@@ -23,11 +24,22 @@ def blend_logp(lp_ft, lp_floor, w):
     return z - logsumexp(z, axis=1, keepdims=True)
 
 
+_CACHE = {}
+
+
 def load_seed(dirpath, seed, k=K_FOLDS):
-    """Pooled OOF of one seed from per-fold files, rows sorted by idx. None if a fold file is missing."""
+    """Pooled OOF of one seed from per-fold files, rows sorted by idx. None if a fold file is missing.
+    Cached per (files, mtimes) in this process: c3-r1 s4's report reloaded the same npz files for 89 min."""
     files = [Path(dirpath) / f"s{seed}_f{f}.npz" for f in range(k)]
     if not all(p.exists() for p in files):
         return None
+    key = tuple((str(p), p.stat().st_mtime_ns) for p in files)
+    if key not in _CACHE:
+        _CACHE[key] = _load_seed(files)
+    return _CACHE[key]
+
+
+def _load_seed(files):
     z = [np.load(p, allow_pickle=False) for p in files]
     idx = np.concatenate([x["idx"] for x in z])
     out = {"idx": idx,
@@ -53,27 +65,53 @@ def f1_of(gold, pred_idx):
     return metrics.st1_score(gold, [data.EMOTIONS[i] for i in pred_idx])
 
 
+class FastF1:
+    """ST1 score (per-language macro-F1 over the classes present in gold, mean over languages) for many prediction
+    vectors on the same gold rows, via weighted confusion counts. Equal to metrics.st1_score (unit-tested);
+    optional row weights (painting bootstrap = multiplicity of each row's painting)."""
+
+    def __init__(self, gold):
+        self.lang = pd.factorize(gold["language"].to_numpy())[0]
+        self.y = gold["emotion"].map(data.EMOTIONS.index).to_numpy()
+        self.L, self.K = int(self.lang.max()) + 1, len(data.EMOTIONS)
+
+    def __call__(self, pred, weights=None, mask=None):
+        lang, y, p = self.lang, self.y, np.asarray(pred)
+        w = np.ones(len(y)) if weights is None else np.asarray(weights, float)
+        if mask is not None:
+            lang, y, p, w = lang[mask], y[mask], p[mask], w[mask]
+        K, L = self.K, self.L
+        gold_c = np.bincount(lang * K + y, w, L * K).reshape(L, K)
+        pred_c = np.bincount(lang * K + p, w, L * K).reshape(L, K)
+        tp = np.bincount(lang * K + y, w * (p == y), L * K).reshape(L, K)
+        present = gold_c > 0
+        f1 = np.where(tp > 0, 2 * tp / np.maximum(gold_c + pred_c, 1e-12), 0.0)
+        langs = present.any(1)
+        per_lang = (f1 * present).sum(1)[langs] / present.sum(1)[langs]
+        return float(per_lang.mean())
+
+
 def nested_blend(gold, lp_ft, lp_floor, prior_rows, fold, tau=TAU, grid=GRID, lp_ft_wrong=None, lp_floor_wrong=None):
     """gold: frame with language, emotion (row-aligned with the arrays). For every outer fold g the weight is
     chosen on the other folds' rows only (max F1-macro), then applied to fold g. Returns the pooled F1 of the
     nested choice, the chosen weights, the non-nested curve over the grid and the pooled F1 at w=0 and w=1."""
     fold = np.asarray(fold)
     preds = {w: decide_rows(blend_logp(lp_ft, lp_floor, w), prior_rows, tau) for w in grid}
-    curve = {w: f1_of(gold, preds[w]) for w in grid}
+    f1 = FastF1(gold)   # same numbers as f1_of, much faster (c3-r1 s4 report: 89 min)
+    curve = {w: f1(preds[w]) for w in grid}
     nested = np.zeros(len(gold), int)
     nested_wrong = np.zeros(len(gold), int) if lp_ft_wrong is not None else None
     chosen = {}
     for g in np.unique(fold):
         tr_m, te_m = fold != g, fold == g
-        sub = gold[tr_m]
-        scores = {w: f1_of(sub, preds[w][tr_m]) for w in grid}
+        scores = {w: f1(preds[w], mask=tr_m) for w in grid}
         best = max(grid, key=lambda w: (scores[w], -abs(w - 0.5)))  # ties: closer to 0.5
         chosen[int(g)] = best
         nested[te_m] = preds[best][te_m]
         if nested_wrong is not None:  # same weight, wrong-image scores: decoy gate of the blended system
             zw = blend_logp(np.asarray(lp_ft_wrong)[te_m], np.asarray(lp_floor_wrong)[te_m], best)
             nested_wrong[te_m] = decide_rows(zw, np.asarray(prior_rows)[te_m], tau)
-    return {"nested_pred_wrong": nested_wrong, "nested_f1": f1_of(gold, nested), "chosen_w": chosen, "curve": curve,
+    return {"nested_pred_wrong": nested_wrong, "nested_f1": f1(nested), "chosen_w": chosen, "curve": curve,
             "f1_floor": curve[0.0], "f1_ft": curve[1.0], "best_fixed_w": max(grid, key=lambda w: curve[w]),
             "nested_pred": nested}
 

@@ -173,8 +173,9 @@ def similarity_anomaly(tr, rev, key, R, R_langs, eps=1e-6):
 class ShrinkRich:
     """Logistic shrinkage on rich_features. annotator-aware (sim=False) or + language-similarity anomaly (sim=True)."""
 
-    def __init__(self, C=1.0, sim=False, kappa=10.0):
-        self.C, self.sim, self.kappa = C, sim, kappa
+    def __init__(self, C=1.0, sim=False, kappa=10.0, clip=None):
+        self.C, self.sim, self.kappa, self.clip = C, sim, kappa, clip   # clip: |z| cap at predict time (c4 diagnostic)
+        self.max_abs_z = None
 
     def _X(self, tr):
         return rich_features(tr, self.prior, self.overall, self.targets, self.kappa,
@@ -194,7 +195,11 @@ class ShrinkRich:
         return self
 
     def predict(self, tr):
-        return self.m.predict_proba((self._X(tr) - self.mu) / self.sd)[:, 1]
+        Z = (self._X(tr) - self.mu) / self.sd
+        self.max_abs_z = float(np.abs(Z).max()) if len(Z) else 0.0   # extrapolation diagnostic (c3-r1 seed-42 blow-up)
+        if self.clip:
+            Z = np.clip(Z, -self.clip, self.clip)
+        return self.m.predict_proba(Z)[:, 1]
 
 
 class GBMShrink(ShrinkRich):

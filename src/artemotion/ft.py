@@ -157,8 +157,11 @@ def load_encoder(name, ckpt):
         try:
             tok = AutoTokenizer.from_pretrained(ident)
             enc = AutoModel.from_pretrained(ident)
-            if ckpt:
-                enc.gradient_checkpointing_enable()
+            if ckpt:  # non-reentrant: reentrant checkpointing gives no encoder grads when inputs need no grad (Task 10)
+                try:
+                    enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+                except TypeError:
+                    enc.gradient_checkpointing_enable()
             return tok, enc
         except Exception as e:  # model id / network fallback
             last = e
@@ -230,8 +233,11 @@ class Runner:
     def img_matrix(self, names):
         return np.stack([self.emb[n] for n in names]).astype("float32")
 
-    def fit(self, fit_df, seed, out):
-        """Train one model on fit_df; returns (net, device). Raises on non-finite divergence."""
+    def fit(self, fit_df, seed, out, max_steps=None, stats=None, deadline=False):
+        """Train one model on fit_df; returns (net, device). Raises on non-finite divergence.
+        c4 additions (defaults keep the C1 behaviour): max_steps caps the optimiser steps (self-smoke), `stats` (dict)
+        receives the mean training loss per epoch, the first-50-batch loss and the step count; deadline=True checks
+        HARD_STOP every 100 batches (raises harness.Deadline 5 min before it)."""
         torch = _torch()
         dev = "cuda" if torch.cuda.is_available() else "cpu"
         cfg = self.cfg
@@ -261,9 +267,16 @@ class Runner:
         pad = self.tok.pad_token_id
         net.train()
         bad, step, t0 = 0, 0, time.time()
+        ep_losses, first = [], []
         for ep in range(cfg["epochs"]):
             perm = rng.permutation(n)
+            tl, tn = 0.0, 0
             for bi, s in enumerate(range(0, n, bs)):
+                if max_steps is not None and step >= max_steps:
+                    break
+                if deadline and bi % 100 == 0:
+                    from . import harness
+                    harness.check_deadline(300)
                 b = perm[s:s + bs]
                 x, m = _collate(torch, ids, b, pad, dev)
                 with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=use_amp):
@@ -275,8 +288,14 @@ class Runner:
                         raise FloatingPointError("loss non-finite more than 50 times")
                     opt.zero_grad(set_to_none=True)
                     continue
+                tl, tn = tl + float(loss.item()), tn + 1
+                if len(first) < 50:
+                    first.append(float(loss.item()))
                 scaler.scale(loss / cfg["accum"]).backward()
                 if (bi + 1) % cfg["accum"] == 0:
+                    if stats is not None and "enc_grad_ok" not in stats:  # checkpointing must still give encoder grads
+                        stats["enc_grad_ok"] = any(p.grad is not None and float(p.grad.abs().sum()) > 0
+                                                   for p in net.enc.parameters())
                     scaler.unscale_(opt)
                     torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
                     scaler.step(opt)
@@ -286,6 +305,12 @@ class Runner:
                     step += 1
                 if bi % 400 == 0:
                     _log(out, f"  ep{ep} batch {bi}/{steps_epoch} loss {loss.item():.4f} ({time.time() - t0:.0f}s)")
+            ep_losses.append(tl / max(tn, 1))
+            if max_steps is not None and step >= max_steps:
+                break
+        if stats is not None:
+            stats.update(epoch_loss=ep_losses, first_loss=float(np.mean(first)) if first else float("nan"),
+                         steps=step, nonfinite_batches=bad, secs=time.time() - t0)
         return net, dev
 
     def predict(self, net, dev, frame, image_names=None, batch=256):

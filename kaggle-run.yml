@@ -1,15 +1,16 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c3-r1 (prepared 2026-12-03, NOT released): new paradigm rows, stage c3_round, sessions 3-6 (see cycles.md C3):
-#   s3 = frozen text encoders (e5-large, LaBSE, XLM-R-large/base) + linear probes per language / pooled, text and + CLIP B/32 (16 arms)
-#   s4 = image encoders: TF-IDF floor + CLIP L/14 / B/32+L/14 / SigLIP-multilingual, SigLIP text+image probes (10 arms), ST3 on new image features
-#   s5 = EXPLORATORY LoRA VLM (Qwen2-VL-2B-Instruct, ungated, fp16), vlm_mm + vlm_text, 1 seed, fold 0; skips itself if its smoke gate fails
-#   s6 = CPU: floor rerun (noise, 5 seeds), language prior, ST2 variants, ST3 shared vs per-language (+ bootstrap), ST2 pair analysis
-# The c2-r3 manifest (stage c2_night, sessions [1, 2]) is the one at the c2-r3 commit (850bd0f). Smoke only: STAGE=c3_smoke.
+# Round c4-r1 (built 2026-12-04, NOT released): stage c4_round, sessions 1-12 (cycles.md C4). No separate r0 release:
+# every session starts with a self-smoke of its own arms (same code, tiny size) and exits non-zero within minutes on failure.
+#   s1 text_base s42,123 | s2 text_base s2024,7,99   (+ e5 text probe, text floor, dev fits, per-seed 3-way blends)
+#   s3 mm_base  s42,123  | s4 mm_base  s2024,7,99    (+ e5 mm probe, SigLIP / L14 image-only probes, mm floor, dev, blends)
+#   s5-s10 text_large (XLM-R-large, C1 config) CV s42/123/2024 + dev fits, 18 jobs sliced 3 per session
+#   s11 Qwen2-VL-2B LoRA rerun (exploratory; peft pinned, torchao removed) | s12 CPU: ST2 seed-42 check + ST2/ST3 rows
+# The 5-seed pre-registered verdict = `python -m artemotion.c4 merge --roots <unzipped s1..s10>` at ingest (CPU).
 notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: [3, 4, 5, 6]
-accelerator: gpu       # 2 x Tesla T4 (s6 is CPU work; one accelerator per manifest)
-internet: true         # needed to clone the repo, pip and download models/datasets (s5: about 4.5 GB VLM)
-budget_hours: 9        # Kaggle limit 9.5 h; the script's own HARD_STOP is T0 + 7.75 h; planned work <= ~7 h per session
-est_hours: 4           # per session wall, unmeasured: s3 ~3 h, s4 ~4 h, s5 <= 7 h (sized in-session by the smoke timing), s6 ~3 h
+sessions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+accelerator: gpu       # 2 x Tesla T4 (s12 is CPU work; one accelerator per manifest)
+internet: true         # clone the repo and the task data, download ungated models
+budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h
+est_hours: 5           # per session wall, unmeasured: s1 ~3.5, s2 ~4.5, s3 ~4, s4 ~5.5, s5-s10 ~4 (large guessed), s11 <= 9 (sized in-session), s12 ~3
 setup: ""
-run: "STAGE=c3_round bash run_kaggle.sh {session}"
+run: "STAGE=c4_round bash run_kaggle.sh {session}"

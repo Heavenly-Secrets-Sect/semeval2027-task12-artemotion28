@@ -106,13 +106,14 @@ Painting Helps across 28 Languages"
 | 6 | XLM-R-base fine-tune, C1 config (lr 3e-5, 3 epochs; FiLM CLIP for mm) | DONE C1: .5293±.0012 / .5435±.0012; dev .5366 / .5605 |
 | 7 | XLM-R-base fine-tune, corrected (lr 1e-5, 2 epochs, inner early stopping) | DONE c2-r3: CV text .4660±.0014 / mm .4984±.0012 (5 seeds; under-fits, best epoch = last in 25/25); decoy CV 17092/8785; agreement 1.0; about 15.4 GPU-h. No dev |
 | 8 | Nested OOF blend: fine-tune × floor (also frozen encoder × floor) | DONE (CV only, dev TODO): ft(lr1e-5)×floor text .5744±.0004 / mm .5776±.0007 (+.023/+.025, 5 seeds, bootstrap CI > 0, decoy 14557/8125); e5×floor text .5808±.0004 / mm .5747±.0011; exploratory local: C1 ft×floor .5843 / .5884, floor+e5+C1 ft .5935 / .5934 (1 seed). C2 verdict NOT KILLED |
-| 9 | **Submitted system** (chosen by the PROTOCOL rule; refit on train+val) | TODO: candidate = 3-way blend; needs c4-r1 (5 seeds, dev check, decoy) + final fits; test 17-31 Jan |
+| 9 | **Submitted system** (chosen by the PROTOCOL rule; refit on train+val) | BUILT c4-r1 (s1-s4: 3-way blend 5 seeds, CV + first dev number, decoy/agreement, `c4.decide`); final train+val fits TODO; test 17-31 Jan |
+| 8b | Exploratory blend components: XLM-R-large text fine-tune (C1 config), image-only SigLIP / L14 probes | BUILT c4-r1 s3-s10 (expl.) |
 
 Rows added for the big round (2026-12-03 night, BUILT, all marked in PROTOCOL as exploratory unless noted):
 | 5b | Image-encoder swap in the floor: TF-IDF + CLIP L/14, B/32+L/14, multilingual SigLIP image block | DONE c3-r1 s4 (expl.): .5545 / .5553 / .5546 vs .5532 (< MIN_EFFECT); decoy pass |
 | 5c | Multilingual SigLIP text tower (+ B/32 / L/14 / SigLIP image; + text x image interaction) linear probe | DONE c3-r1 s4 (expl.): .29-.42 alone, blends +.0005-.0033 (fail); decoy pass, agreement 1.0 |
-| 10 | LoRA VLM (Qwen2-VL-2B-Instruct, mm and text, 1 seed, fold 0, sub-sampled; paired with the floor on the same rows) | FAILED c3-r1 s5: smoke skip, peft needs torchao >= 0.16, Kaggle has 0.10.0 (fix: uninstall torchao); rerun optional |
-| ST2 | Annotator-aware shrinkage, language-similarity anomaly, boosted trees | DONE c3-r1 s6 (expl.): gbm .6583 (-.0019, inside SD); shrink_n .6759, shrink_sim .6920 (seed-42 blow-up, check) |
+| 10 | LoRA VLM (Qwen2-VL-2B-Instruct, mm and text, 1 seed, fold 0, sub-sampled; paired with the floor on the same rows) | FAILED c3-r1 s5 (torchao); rerun BUILT c4-r1 s11 (torchao removed, peft==0.18.0, skip = FAIL) |
+| ST2 | Annotator-aware shrinkage, language-similarity anomaly, boosted trees | DONE c3-r1 s6 (expl.): gbm .6583 (-.0019, inside SD); shrink_n .6759, shrink_sim .6920 (seed-42 blow-up); check + 5-seed rows BUILT c4-r1 s12 |
 | — | Floor rerun (noise; seeds 42/123/2024 reproduce C0, + 7/99) | DONE c3-r1 s6: text .5512±.0005, mm .5528±.0009 (5 seeds); 3-seed means reproduce C0 |
 
 Row 5 is the only new pre-registered paradigm. It is cheap (about 1 GPU-h to embed) and answers the question a reviewer will ask: is

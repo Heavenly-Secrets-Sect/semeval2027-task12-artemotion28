@@ -179,6 +179,10 @@ def fold_frames(w):
 
 
 # ---------------------------------------------------------------- smoke + plan
+def is_oom(e):
+    return "out of memory" in str(e).lower() or type(e).__name__ in ("OutOfMemoryError",)
+
+
 def smoke(out, w):
     """Measure step and scoring speed for vlm_mm on GPU 0 with the first config that fits; write plan.json.
     Never raises: a failure writes {"skip": reason} so the session continues without the VLM arms."""
@@ -232,6 +236,8 @@ def smoke(out, w):
             break
         except Exception as e:  # noqa: BLE001
             plan["tried"].append({"bs": bs, "ckpt": ckpt, "ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"})
+            if not is_oom(e):   # c3-r1 s5: an ImportError was retried with every OOM fallback; only OOM is worth a retry
+                break
         finally:
             if m is not None:
                 free(m)
