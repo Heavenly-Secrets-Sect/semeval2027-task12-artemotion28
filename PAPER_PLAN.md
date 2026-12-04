@@ -116,6 +116,18 @@ Rows added for the big round (2026-12-03 night, BUILT, all marked in PROTOCOL as
 | ST2 | Annotator-aware shrinkage, language-similarity anomaly, boosted trees | DONE c4-r1 s12 (expl., 5 seeds): shrink .6660±.0100, gbm .6624±.0084 (inside SD), shrink_n .6741, shrink_sim .6844; clip5 .6651 / .6820; seed-42 jump only in the pooled score (check st2_score pooling before reporting) |
 | — | Floor rerun (noise; seeds 42/123/2024 reproduce C0, + 7/99) | DONE c3-r1 s6: text .5512±.0005, mm .5528±.0009 (5 seeds); 3-seed means reproduce C0 |
 
+Rows added for C5 (PROPOSAL-v2 Table 1 numbering in brackets; PROTOCOL 2026-12-05; all BUILT 2026-12-05, not released; confirmatory = rows 12-15 and 25-28 under H5a, row 30 under H5b, row 38 under H5c; everything else exploratory):
+| C5-a | [12-15] FT plain @ new max_len + NFC: XLM-R-large@96, AfroXLMR-76L+TAPT@96, Glot500-base@96, Serengeti@64 (African-10), 3 seeds | BUILT c5-r1 s1-s12 |
+| C5-b | [25-28] **LARE** on the same 4 backbones (cross-fitted anchor, zero-init head, β_lang / b_lang), 3 seeds (XL/AF/SE seeds 7/99 in c5-r3) | BUILT c5-r1 s1-s12 (H5a) |
+| C5-c | [30] **Routed R** (a-priori: AfrIn→AF, AfrNot→Serengeti, rest→XL) composed on CPU; [31] nested per-group routing (expl.) | BUILT `c5 merge` (H5b; H5c with c5-r3) |
+| C5-d | [38] **System S** = nested {floor, e5, R} vs b3, text and mm, 5 seeds | BUILT `c5 merge` (needs c5-r3 seeds 7/99) |
+| C5-e | [20-23] LLM QLoRA heads: Qwen3-8B, Llama-3.1-8B-Instruct, Aya-expanse-8B, tiny-aya-global, seed 42, 5 folds + dev, 3.75 h cap; [19] Qwen3-8B 8-shot prompting (fold-0 sample + dev) | BUILT c5-r2 s13-s18 (expl.) |
+| C5-f | [18] Monolingual encoders, own language, plain + LARE, seed 42 (15 pairs) | BUILT c5-r2 s19 (expl.) |
+| C5-g | [16] mmBERT-base@192 (3 seeds); [17] LaBSE FT plain + LARE, mDeBERTa-v3-base plain (seed 42) | BUILT c5-r2 s20-s21 (expl.) |
+| C5-h | [9] probes AfriE5-L / bge-m3 / Qwen3-Embedding-4B / me5-large-instruct; [6] kNN k=32 on e5 / bge-m3 (3 seeds) | BUILT c5-r2 s21 (expl.) |
+| C5-i | [4] floor on NFC text; [5] family-pooled TF-IDF (5 seeds, CV + dev) | BUILT c5-r2-cpu s22 (expl.) |
+| C5-j | [29] LLM-LARE, [32-34] −TAPT / family-LoRA / leakage check, ST2 B8-B10, ST3 B12/B13, [39] all-expert blend | TODO (c5-r3 / c5-r4 / CPU, not built) |
+
 Row 5 is the only new pre-registered paradigm. It is cheap (about 1 GPU-h to embed) and answers the question a reviewer will ask: is
 TF-IDF beating "fine-tuning" or beating "dense representations"? (2026-12-03 night: the owner asked for an exploratory 1-seed LoRA VLM row, Qwen2-VL-2B, c3-r1 s5; the full-size VLM below stays dropped.) A LoRA VLM (Qwen2.5-VL) is **dropped**: it costs 25-40
 GPU-h, above the 15-25 GPU-h left, and the paper does not need it. Mention it in the Limitations section.
