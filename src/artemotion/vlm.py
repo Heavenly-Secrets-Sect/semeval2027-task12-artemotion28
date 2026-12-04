@@ -26,12 +26,17 @@ from . import cv, data, ft, harness
 
 VLM_ID = "Qwen/Qwen2-VL-2B-Instruct"
 MIN_PIX, MAX_PIX = 16 * 28 * 28, 64 * 28 * 28   # about 224 x 224 -> at most 64 visual tokens
+MAX_VIS_TOKENS = 64      # asserted in the smoke probe (c4-r1 s11 OOM: the cap must be enforced, not assumed)
+IMG_SIDE = 224           # images are resized to fit 224 x 224 before the processor (<= MAX_PIX pixels)
+MEM_FRACTION = 0.70      # micro-batch chosen so the worst-case train-mode peak stays below 70 % of the GPU
+EFFECTIVE_BS = 16        # bs x accum
 MAX_TRAIN_ROWS = 40_000
 EVAL_CAP = 700           # rows per language in the scored test-fold sample (<= about 19.6k rows)
 VAL_ROWS = 400
 SEED, FOLD = 42, 0
 LR_LORA, LR_HEAD = 1e-4, 1e-3
-CONFIGS = ((8, 2, False), (4, 4, False), (4, 4, True))  # (micro-batch, grad accumulation, gradient checkpointing)
+CONFIGS = ((8, 2, False), (4, 4, False), (4, 4, True))  # c3-r1 only (kept for reference; c4 uses BS_CANDIDATES)
+BS_CANDIDATES = (8, 4, 2, 1)   # probed largest first, always with gradient checkpointing, on the LONGEST real rows
 
 
 def prompt(lang, caption):
@@ -69,7 +74,12 @@ class VLM:
             from transformers import AutoModelForImageTextToText as M
         self.torch, self.dev, self.use_image = torch, dev, use_image
         self.proc = AutoProcessor.from_pretrained(VLM_ID, min_pixels=MIN_PIX, max_pixels=MAX_PIX)
+        ip = self.proc.image_processor   # set the pixel cap explicitly (kwargs alone are ignored by some versions)
+        ip.min_pixels, ip.max_pixels = MIN_PIX, MAX_PIX
+        if isinstance(getattr(ip, "size", None), dict):
+            ip.size = dict(ip.size, shortest_edge=MIN_PIX, longest_edge=MAX_PIX)
         self.proc.tokenizer.padding_side = "left"
+        self.image_token_id = getattr(self.model_config_probe(), "image_token_id", None)
         try:
             self.model = M.from_pretrained(VLM_ID, torch_dtype=torch.float16, attn_implementation="sdpa")
         except Exception:  # noqa: BLE001
@@ -88,11 +98,22 @@ class VLM:
         self.head = None
         self.images = {}
 
+    @staticmethod
+    def model_config_probe():
+        from transformers import AutoConfig
+        return AutoConfig.from_pretrained(VLM_ID)
+
+    def vis_tokens(self, inputs):
+        """Max number of image tokens in any row of a batch (0 for the text arm or an unknown token id)."""
+        if self.image_token_id is None or "input_ids" not in inputs:
+            return 0
+        return int((inputs["input_ids"] == self.image_token_id).sum(1).max().item())
+
     def image(self, name):
         if name not in self.images:
             from PIL import Image
             im = Image.open(data.root() / "images" / name).convert("RGB")
-            im.thumbnail((336, 336))
+            im.thumbnail((IMG_SIDE, IMG_SIDE))
             self.images[name] = im
         return self.images[name]
 
@@ -124,7 +145,7 @@ class VLM:
     def logits(self, inputs):
         return self.head(self.hidden(inputs))
 
-    def predict(self, frame, image_names=None, batch=16, chunk_cb=None, margin_s=300):
+    def predict(self, frame, image_names=None, batch=None, chunk_cb=None, margin_s=300):
         """(len(frame), 8) log-probs; identical (language, caption[, image]) rows are scored once. Checks HARD_STOP
         every batch: when less than margin_s is left it stops and returns NaN rows for what was not scored
         (self.truncated = True), so the caller can save the partial scores instead of being killed mid-scoring."""
@@ -136,18 +157,30 @@ class VLM:
         order = np.argsort(sub["caption"].astype(str).str.len().to_numpy(), kind="stable")
         out = np.full((len(sub), len(data.EMOTIONS)), np.nan, dtype="float32")
         self.truncated = False
+        batch = batch or getattr(self, "eval_bs", 8)
         self.model.eval()
         with torch.no_grad():
-            for i, s in enumerate(range(0, len(order), batch)):
+            s, i = 0, 0
+            while s < len(order):
                 try:
                     harness.check_deadline(margin_s)
                 except harness.Deadline:
                     self.truncated = True
                     break
                 b = order[s:s + batch]
-                out[b] = torch.log_softmax(self.logits(self.batch(sub.iloc[b], sub_names[b])), -1).cpu().numpy()
+                try:
+                    out[b] = torch.log_softmax(self.logits(self.batch(sub.iloc[b], sub_names[b])), -1).cpu().numpy()
+                except Exception as e:  # noqa: BLE001  one OOM fallback per call: halve the scoring batch
+                    if not is_oom(e) or batch == 1:
+                        raise
+                    torch.cuda.empty_cache()
+                    batch = max(1, batch // 2)
+                    self.eval_bs = batch
+                    continue
+                s += len(b)
                 if chunk_cb and i % 100 == 0:
                     chunk_cb(s, len(order))
+                i += 1
         self.model.train()
         return out[inv]
 
@@ -183,67 +216,104 @@ def is_oom(e):
     return "out of memory" in str(e).lower() or type(e).__name__ in ("OutOfMemoryError",)
 
 
+def longest_rows(frame, n, proc_tok=None):
+    """The n rows with the longest prompts (caption length in characters as the proxy, or tokens when a tokenizer is
+    given): the worst case for activation memory."""
+    lens = frame["caption"].astype(str).str.len().to_numpy()
+    if proc_tok is not None:
+        lens = np.array([len(proc_tok(prompt(lg, c))["input_ids"]) for lg, c in
+                         frame[["language", "caption"]].astype(str).itertuples(index=False)])
+    return frame.iloc[np.argsort(-lens, kind="stable")[:n]]
+
+
+def pick_bs(peaks, total_gb, fraction=MEM_FRACTION):
+    """Largest probed micro-batch whose peak stays below fraction x GPU memory (None when none does)."""
+    ok = [bs for bs, pk in peaks.items() if pk is not None and pk <= fraction * total_gb]
+    return max(ok) if ok else None
+
+
 def smoke(out, w):
-    """Measure step and scoring speed for vlm_mm on GPU 0 with the first config that fits; write plan.json.
-    Never raises: a failure writes {"skip": reason} so the session continues without the VLM arms."""
+    """c4-r2: memory and speed probe for vlm_mm on GPU 0 at the REAL worst case: the longest prompts of the training
+    pool and of the scored test sample, real images through the capped processor (<= MAX_VIS_TOKENS visual tokens,
+    asserted), TRAIN mode with gradient checkpointing. Each micro-batch in BS_CANDIDATES is probed (largest first,
+    2 optimiser steps); the largest whose peak stays below MEM_FRACTION of the GPU is chosen (accum = 16 / bs).
+    Then 48 rows are scored with real and wrong images at the chosen scoring batch. Writes plan.json; never raises."""
     import torch
     out = Path(out)
     d = out / "vlm"
     d.mkdir(parents=True, exist_ok=True)
-    plan = {"model": VLM_ID, "skip": None, "tried": []}
+    plan = {"model": VLM_ID, "skip": None, "tried": [], "ckpt": True}
     try:
-        import peft  # noqa: F401
+        from peft import LoraConfig, get_peft_model  # noqa: F401,F811  (the import itself is the check)
     except Exception as e:  # noqa: BLE001
         plan["skip"] = f"peft unavailable: {e}"
         (d / "plan.json").write_text(json.dumps(plan, indent=1))
         return plan
-    tr, pool, val, test, _ = fold_frames(w)
-    for bs, accum, ckpt in CONFIGS:
-        m = None
-        try:
-            torch.cuda.reset_peak_memory_stats()
-            m = VLM("cuda", True, ckpt)
-            m.ensure_head(pool)
-            opt = torch.optim.AdamW(m.trainable(), lr=1e-5)
-            scaler = torch.amp.GradScaler("cuda")
-            rows = pool.sample(n=bs * 4, random_state=0)
+    m = None
+    try:
+        tr, pool, val, test, _ = fold_frames(w)
+        total_gb = torch.cuda.get_device_properties(0).total_memory / 2 ** 30
+        m = VLM("cuda", True, ckpt=True)
+        tok = m.proc.tokenizer
+        worst = longest_rows(pd_concat([longest_rows(pool, 400), longest_rows(test, 400)]), 2 * max(BS_CANDIDATES), tok)
+        plan["worst_prompt_tokens"] = int(len(tok(prompt(*worst[["language", "caption"]].astype(str).iloc[0]))["input_ids"]))
+        m.ensure_head(pool)
+        opt = torch.optim.AdamW(m.trainable(), lr=1e-5)
+        scaler = torch.amp.GradScaler("cuda")
+        m.model.train()
+        peaks, step_s = {}, {}
+        for bs in BS_CANDIDATES:
+            rows = worst.iloc[:bs]
             y = torch.tensor(rows["emotion"].map(data.EMOTIONS.index).to_numpy(), device="cuda")
-            times, losses = [], []
-            for k in range(4):
-                t = time.time()
-                b = slice(k * bs, (k + 1) * bs)
-                loss = torch.nn.functional.cross_entropy(m.logits(m.batch(rows.iloc[b])), y[b])
-                scaler.scale(loss).backward()
-                scaler.step(opt)
-                scaler.update()
+            try:
+                torch.cuda.empty_cache()
+                torch.cuda.reset_peak_memory_stats()
+                times = []
+                for _ in range(2):
+                    t = time.time()
+                    inp = m.batch(rows)
+                    vt = m.vis_tokens(inp)
+                    assert vt <= MAX_VIS_TOKENS + 8, f"{vt} visual tokens per image > cap {MAX_VIS_TOKENS}"
+                    loss = torch.nn.functional.cross_entropy(m.logits(inp), y)
+                    assert torch.isfinite(loss), "non-finite loss"
+                    scaler.scale(loss).backward()
+                    scaler.step(opt)
+                    scaler.update()
+                    opt.zero_grad(set_to_none=True)
+                    torch.cuda.synchronize()
+                    times.append(time.time() - t)
+                peaks[bs] = torch.cuda.max_memory_allocated() / 2 ** 30
+                step_s[bs] = times[-1]
+                plan["tried"].append({"bs": bs, "ok": True, "peak_gb": peaks[bs], "vis_tokens": vt,
+                                      "seq_len": int(inp["input_ids"].shape[1]), "step_s": times[-1]})
+            except Exception as e:  # noqa: BLE001
                 opt.zero_grad(set_to_none=True)
-                torch.cuda.synchronize()
-                times.append(time.time() - t)
-                losses.append(float(loss.item()))
-            assert all(np.isfinite(losses)), f"non-finite loss {losses}"
-            t = time.time()
-            probe = test.sample(n=48, random_state=0)   # several paintings (wrong_images needs at least 2)
-            lp = m.predict(probe)
-            row_s = (time.time() - t) / 48
-            assert lp.shape == (48, 8) and np.isfinite(lp).all(), "bad VLM predictions"
-            from . import experiments as ex
-            lpw = m.predict(probe, ex.wrong_images(probe, w.image, 0))
-            assert np.isfinite(lpw).all()
-            mem = torch.cuda.max_memory_allocated() / 2 ** 30
-            plan.update(bs=bs, accum=accum, ckpt=ckpt, step_s=float(np.median(times[1:])), row_s_mm=row_s,
-                        peak_gb=mem, smoke_losses=losses)
-            plan["tried"].append({"bs": bs, "ckpt": ckpt, "ok": True})
-            break
-        except Exception as e:  # noqa: BLE001
-            plan["tried"].append({"bs": bs, "ckpt": ckpt, "ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"})
-            if not is_oom(e):   # c3-r1 s5: an ImportError was retried with every OOM fallback; only OOM is worth a retry
-                break
-        finally:
-            if m is not None:
-                free(m)
-    if "bs" not in plan:
-        plan["skip"] = "every smoke config failed: " + "; ".join(t.get("error", "") for t in plan["tried"])
-    else:
+                torch.cuda.empty_cache()
+                plan["tried"].append({"bs": bs, "ok": False, "error": f"{type(e).__name__}: {str(e)[:300]}"})
+                if not is_oom(e):
+                    raise
+                peaks[bs] = None
+        bs = pick_bs(peaks, total_gb)
+        if bs is None:
+            raise RuntimeError(f"no micro-batch fits {MEM_FRACTION:.0%} of {total_gb:.1f} GB: {peaks}")
+        accum = max(1, EFFECTIVE_BS // bs)
+        m.eval_bs = 2 * bs
+        t = time.time()
+        probe = longest_rows(test, 48)
+        lp = m.predict(probe)
+        row_s = (time.time() - t) / 48
+        assert lp.shape == (48, 8) and np.isfinite(lp).all(), "bad VLM predictions"
+        from . import experiments as ex
+        lpw = m.predict(probe, ex.wrong_images(probe, w.image, 0))
+        assert np.isfinite(lpw).all(), "bad wrong-image predictions"
+        plan.update(bs=bs, accum=accum, eval_bs=m.eval_bs, step_s=step_s[bs], row_s_mm=row_s, total_gb=total_gb,
+                    peak_gb=peaks[bs], peaks=peaks)
+    except Exception as e:  # noqa: BLE001
+        plan["skip"] = f"smoke failed: {type(e).__name__}: {str(e)[:400]}"
+    finally:
+        if m is not None:
+            free(m)
+    if not plan.get("skip"):
         left = harness.seconds_left() - 600   # setup of the two arms after the smoke
         n_eval = len(test)
         # the mm arm scores real + wrong images; the text arm is faster (no image tokens), sized by the mm arm
@@ -252,8 +322,13 @@ def smoke(out, w):
         if steps < 300:
             plan["skip"] = f"only {steps} optimiser steps fit before HARD_STOP"
     (d / "plan.json").write_text(json.dumps(plan, indent=1, default=float))
-    ft._log(out, f"[vlm smoke] {json.dumps(plan, default=float)[:600]}")
+    ft._log(out, f"[vlm smoke] {json.dumps(plan, default=float)[:800]}")
     return plan
+
+
+def pd_concat(frames):
+    import pandas as pd
+    return pd.concat(frames)
 
 
 # ---------------------------------------------------------------- one arm
@@ -285,7 +360,8 @@ def run_arm(out, arm):
     train = stratified(pool, per_lang, SEED).sample(frac=1.0, random_state=SEED)  # shuffled
     n_rows = min(n_rows, len(train))
     train = train.iloc[:n_rows]
-    m = VLM("cuda", use_image, plan["ckpt"])
+    m = VLM("cuda", use_image, True)   # gradient checkpointing always on (c4-r2)
+    m.eval_bs = plan.get("eval_bs", 2 * bs)
     m.ensure_head(train)
     lora = [p for p in m.model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW([{"params": lora, "lr": LR_LORA}, {"params": list(m.head.parameters()), "lr": LR_HEAD}],
@@ -301,12 +377,30 @@ def run_arm(out, arm):
     t0, run_loss, bad, step = time.time(), [], 0, 0
     stopped = None
     m.model.train()
-    for bi, s in enumerate(range(0, n_rows, bs)):
+    oom_fallback = None
+    s, bi = 0, 0
+    while s < n_rows:
         if harness.seconds_left() < reserve:
             stopped = f"time margin reached at micro-batch {bi} (step {step}/{total})"
             break
         b = slice(s, s + bs)
-        loss = torch.nn.functional.cross_entropy(m.logits(m.batch(train.iloc[b])), y[b].cuda())
+        try:
+            loss = torch.nn.functional.cross_entropy(m.logits(m.batch(train.iloc[b])), y[b].cuda())
+            if torch.isfinite(loss):
+                scaler.scale(loss / accum).backward()
+        except Exception as e:  # noqa: BLE001  ONE fallback on OOM: halve the micro-batch, double accumulation
+            if not is_oom(e) or oom_fallback is not None or bs == 1:
+                raise
+            opt.zero_grad(set_to_none=True)
+            loss = None
+            free(None)
+            bs, accum = max(1, bs // 2), accum * 2
+            m.eval_bs = max(1, m.eval_bs // 2)
+            oom_fallback = {"at_micro_batch": bi, "new_bs": bs, "new_accum": accum}
+            harness.heartbeat(f"[{arm}] OOM at micro-batch {bi}: falling back to bs {bs} x accum {accum}", log)
+            continue
+        s += bs
+        bi += 1
         if not torch.isfinite(loss):
             bad += 1
             opt.zero_grad(set_to_none=True)
@@ -314,9 +408,8 @@ def run_arm(out, arm):
                 stopped = "non-finite loss more than 20 times"
                 break
             continue
-        scaler.scale(loss / accum).backward()
         run_loss.append(float(loss.item()))
-        if (bi + 1) % accum == 0:
+        if bi % accum == 0:
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(m.trainable(), 1.0)
             scaler.step(opt)
@@ -333,7 +426,7 @@ def run_arm(out, arm):
                 hist["val_loss"].append(float(-vl[np.arange(len(yv)), yv].mean()))
                 (d / "history.json").write_text(json.dumps(hist, indent=1))
                 harness.partial_zip(out)
-    meta = {"arm": arm, "seed": SEED, "fold": FOLD, "steps_done": step, "steps_planned": total, "train_rows_seen": step * bs * accum,
+    meta = {"arm": arm, "seed": SEED, "fold": FOLD, "oom_fallback": oom_fallback, "steps_done": step, "steps_planned": total, "train_rows_seen": step * bs * accum,
             "train_secs": time.time() - t0, "stopped": stopped, "non_finite": bad, "plan": plan, "history": hist}
     (d / "meta.json").write_text(json.dumps(meta, indent=1, default=float))
     harness.heartbeat(f"[{arm}] training done ({step} steps); scoring {len(test)} rows", log)

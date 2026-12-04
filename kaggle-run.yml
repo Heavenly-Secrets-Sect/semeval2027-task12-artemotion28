@@ -1,5 +1,5 @@
 # Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c4-r1 (built 2026-12-04, NOT released): stage c4_round, sessions 1-12 (cycles.md C4). No separate r0 release:
+# Round c4-r2-s11 (VLM OOM fix, built 2026-12-04, NOT released; c4-r1 ran sessions 1-12): stage c4_round, sessions 1-12 (cycles.md C4). No separate r0 release:
 # every session starts with a self-smoke of its own arms (same code, tiny size) and exits non-zero within minutes on failure.
 #   s1 text_base s42,123 | s2 text_base s2024,7,99   (+ e5 text probe, text floor, dev fits, per-seed 3-way blends)
 #   s3 mm_base  s42,123  | s4 mm_base  s2024,7,99    (+ e5 mm probe, SigLIP / L14 image-only probes, mm floor, dev, blends)
@@ -7,7 +7,7 @@
 #   s11 Qwen2-VL-2B LoRA rerun (exploratory; peft pinned, torchao removed) | s12 CPU: ST2 seed-42 check + ST2/ST3 rows
 # The 5-seed pre-registered verdict = `python -m artemotion.c4 merge --roots <unzipped s1..s10>` at ingest (CPU).
 notebook: artemotion28-ci        # dedicated CI slug; never reuse a hand-run notebook
-sessions: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+sessions: [11]          # c4-r2-s11: VLM rerun only (c4-r1 ran sessions 1-12)
 accelerator: gpu       # 2 x Tesla T4 (s12 is CPU work; one accelerator per manifest)
 internet: true         # clone the repo and the task data, download ungated models
 budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h

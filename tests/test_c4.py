@@ -235,6 +235,25 @@ class EndToEndReportTest(unittest.TestCase):
         self.assertIn("bootstrap", rep["primary_vs_second"])
 
 
+class VlmProbeTest(unittest.TestCase):
+    def test_pick_bs_with_margin(self):
+        from artemotion import vlm
+        self.assertEqual(vlm.pick_bs({8: 13.9, 4: 9.5, 2: 6.0, 1: 4.0}, 14.5), 4)    # 13.9 > 0.7 x 14.5
+        self.assertEqual(vlm.pick_bs({8: None, 4: None, 2: 9.0, 1: 5.0}, 14.5), 2)
+        self.assertIsNone(vlm.pick_bs({8: None, 4: None, 2: None, 1: 12.0}, 14.5))
+        self.assertEqual(vlm.EFFECTIVE_BS // 4, 4)
+
+    def test_longest_rows(self):
+        from artemotion import vlm
+        f = pd.DataFrame({"caption": ["a", "abcd", "ab", "abcdef"], "language": "x"})
+        self.assertEqual(list(vlm.longest_rows(f, 2)["caption"]), ["abcdef", "abcd"])
+
+    def test_visual_token_cap(self):
+        from artemotion import vlm
+        self.assertEqual((vlm.IMG_SIDE // 14) ** 2 // 4, vlm.MAX_VIS_TOKENS)
+        self.assertLessEqual(vlm.IMG_SIDE ** 2, vlm.MAX_PIX)
+
+
 class St2ClipTest(unittest.TestCase):
     def test_clip_records_max_z(self):
         m = st2.ShrinkRich(clip=5.0)
