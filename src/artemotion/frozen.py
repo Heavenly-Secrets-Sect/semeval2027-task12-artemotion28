@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import time
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -33,6 +34,15 @@ TEXT_ENCODERS = {
     "xlmrl": dict(id="FacebookAI/xlm-roberta-large", pool="mean", prefix=""),
     "xlmrb": dict(id="FacebookAI/xlm-roberta-base", pool="mean", prefix=""),   # the frozen version of the C1/C2 backbone
     "siglip": dict(id="google/siglip-base-patch16-256-multilingual", pool="siglip", prefix=""),
+    # c5-r2 s21 probes (PAPER_PLAN row 9, exploratory): NFC text, max_len per tokenizer (F-tokenizer: XLM-R vocab 96,
+    # Qwen 256), instruction prefixes from the model cards; never used by the DONE e5 rows (those stay raw, 64)
+    "afrie5l": dict(id="McGill-NLP/AfriE5-Large-instruct", pool="mean", max_len=96, nfc=True,
+                    prefix="Instruct: Classify the emotion a viewer felt when writing this caption about a painting\nQuery: "),
+    "me5li": dict(id="intfloat/multilingual-e5-large-instruct", pool="mean", max_len=96, nfc=True,
+                  prefix="Instruct: Classify the emotion a viewer felt when writing this caption about a painting\nQuery: "),
+    "bgem3": dict(id="BAAI/bge-m3", pool="cls", max_len=96, nfc=True, prefix=""),
+    "qwen3emb4b": dict(id="Qwen/Qwen3-Embedding-4B", pool="last", max_len=256, nfc=True, batch=32,
+                       prefix="Instruct: Classify the emotion a viewer felt when writing this caption about a painting\nQuery:"),
 }
 
 
@@ -58,7 +68,13 @@ def lp_arms_s4():
     return arms
 
 
-ALL_LP_ARMS = {**lp_arms_s3(), **lp_arms_s4()}
+def lp_arms_c5():
+    """c5-r2 s21: per-language probes on four more frozen encoders (text only; PAPER_PLAN row 9, exploratory)."""
+    return {f"fe_{enc}_perlang_text": dict(text=enc, img=None, mode="perlang", inter=False, family="text")
+            for enc in ("afrie5l", "bgem3", "qwen3emb4b", "me5li")}
+
+
+ALL_LP_ARMS = {**lp_arms_s3(), **lp_arms_s4(), **lp_arms_c5()}
 
 
 def paired_text_arm(arm):
@@ -155,6 +171,9 @@ def embed_texts(enc, texts, batch=256, log=None, deadline_margin=600):
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     tok, model, pool = load_text_encoder(enc)
     model = (model.half() if dev == "cuda" else model).to(dev).eval()
+    batch = spec.get("batch", batch)
+    max_len = spec.get("max_len", MAX_LEN)
+    norm = (lambda t: unicodedata.normalize("NFC", t)) if spec.get("nfc") else (lambda t: t)
     order = np.argsort([len(t) for t in texts], kind="stable")
     out = None
     t0 = time.time()
@@ -165,17 +184,21 @@ def embed_texts(enc, texts, batch=256, log=None, deadline_margin=600):
                 if log:
                     harness.heartbeat(f"[embed {enc}] {s}/{len(order)} ({time.time() - t0:.0f}s)", log)
             idx = order[s:s + batch]
-            chunk = [spec["prefix"] + texts[i] for i in idx]
+            chunk = [spec["prefix"] + norm(texts[i]) for i in idx]
             if pool == "siglip":
                 b = tok(chunk, padding="max_length", max_length=64, truncation=True, return_tensors="pt").to(dev)
                 f = model.get_text_features(input_ids=b["input_ids"])
                 if not torch.is_tensor(f):
                     f = f.pooler_output
             else:
-                b = tok(chunk, padding=True, max_length=MAX_LEN, truncation=True, return_tensors="pt").to(dev)
+                b = tok(chunk, padding=True, max_length=max_len, truncation=True, return_tensors="pt").to(dev)
                 o = model(input_ids=b["input_ids"], attention_mask=b["attention_mask"])
                 hs = o.last_hidden_state.float()
-                if pool == "pooler":
+                if pool == "last":   # last real token, whichever side the tokenizer pads on
+                    am = b["attention_mask"]
+                    pos = (am.shape[1] - 1) - am.flip(1).argmax(1)
+                    f = hs[torch.arange(hs.shape[0], device=hs.device), pos]
+                elif pool == "pooler":
                     f = o.pooler_output.float()
                 elif pool == "cls":
                     f = hs[:, 0]
