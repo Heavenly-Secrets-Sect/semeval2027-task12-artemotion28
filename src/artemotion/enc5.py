@@ -22,11 +22,96 @@ RECIPE = dict(epochs=3, bs=32, accum=2, lr=1.2e-5, lr_head=3e-4, wd=0.01, warmup
 GRAD_CHECK_STEPS = 50     # the encoder must receive a non-zero gradient at some optimiser step among the first 50
 
 
-def load_encoder(hf_id, ckpt):
-    """(tokenizer, fp32 encoder). Full HF ids only; no fallback ids (a failed load is a FAIL, never a silent swap)."""
-    from transformers import AutoModel, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(hf_id)
-    enc = AutoModel.from_pretrained(hf_id)
+SPECIAL_KEYS = ("bos_token", "eos_token", "unk_token", "sep_token", "pad_token", "cls_token", "mask_token")
+
+
+def _repo_file(hf_id, name):
+    """Local path of one file of a model repo (a local dir, or the offline HF cache filled by `c5 prefetch`)."""
+    from pathlib import Path
+    if Path(hf_id).is_dir():
+        q = Path(hf_id) / name
+        return str(q) if q.exists() else None
+    from huggingface_hub import hf_hub_download
+    try:
+        return hf_hub_download(hf_id, name, local_files_only=True)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _special_strings(hf_id):
+    """Special tokens as plain strings from tokenizer_config / special_tokens_map (legacy AddedToken dicts such as
+    {"__type": "AddedToken", "content": "<mask>", ...} become their content)."""
+    import json
+    out = {}
+    for name in ("special_tokens_map.json", "tokenizer_config.json"):
+        f = _repo_file(hf_id, name)
+        if not f:
+            continue
+        cfg = json.loads(open(f, encoding="utf-8").read())
+        for k in SPECIAL_KEYS:
+            v = cfg.get(k)
+            if isinstance(v, dict):
+                v = v.get("content")
+            if isinstance(v, str) and k not in out:
+                out[k] = v
+    return out
+
+
+def load_tokenizer(hf_id, log=None):
+    """AutoTokenizer, with two fallbacks for legacy repos that transformers 5 / tokenizers 0.23 cannot load as is
+    (c5-r1 s11: UBC-NLP/serengeti, an XLM-R tokenizer saved by transformers 4.18 with an AddedToken DICT as
+    mask_token -> `TypeError: 'dict' object is not an instance of 'Sequence'` from the Rust side):
+    (2) AutoTokenizer with every special token overridden by its plain string; (3) the repo's tokenizer.json wrapped
+    in PreTrainedTokenizerFast with the plain-string special tokens. The same vocabulary file is used in every case;
+    check_tokenizer() verifies the special-token ids against the model config."""
+    from transformers import AutoTokenizer
+    errs = []
+    try:
+        return AutoTokenizer.from_pretrained(hf_id)
+    except (TypeError, ValueError, AttributeError) as e:
+        errs.append(f"AutoTokenizer: {type(e).__name__}: {e}")
+    sp = _special_strings(hf_id)
+    try:
+        tok = AutoTokenizer.from_pretrained(hf_id, **sp)
+    except (TypeError, ValueError, AttributeError) as e:
+        errs.append(f"AutoTokenizer(plain special tokens): {type(e).__name__}: {e}")
+        tj = _repo_file(hf_id, "tokenizer.json")
+        if not tj:
+            raise RuntimeError(f"tokenizer of {hf_id} cannot be loaded and has no tokenizer.json: {errs}")
+        from tokenizers import Tokenizer
+        from transformers import PreTrainedTokenizerFast
+        tok = PreTrainedTokenizerFast(tokenizer_object=Tokenizer.from_file(tj), **sp)
+    tok.c5_fallback = errs   # load_encoder then checks the special-token ids against the model config
+    if log is not None:
+        ft._log(log, f"[tokenizer] {hf_id}: fallback used ({type(tok).__name__}) after {errs}")
+    return tok
+
+
+def check_tokenizer(tok, config, hf_id=""):
+    """Special-token ids of the tokenizer must match the model config (pad / bos / eos when the config sets them),
+    and a plain sentence must be wrapped as the model expects (first id = bos/cls when the config has bos)."""
+    for k in ("pad_token_id", "bos_token_id", "eos_token_id"):
+        want = getattr(config, k, None)
+        got = getattr(tok, k, None)
+        if isinstance(want, int) and got is not None and got != want:
+            raise ValueError(f"[{hf_id}] tokenizer {k} {got} != model config {want}")
+    bos = getattr(config, "bos_token_id", None)
+    ids = tok("a b c", add_special_tokens=True)["input_ids"]
+    if isinstance(bos, int) and tok.cls_token_id == bos and ids[0] != bos:
+        raise ValueError(f"[{hf_id}] tokenizer does not prepend <s>/[CLS] (got {ids[:3]})")
+
+
+def load_encoder(hf_id, ckpt, log=None):
+    """(tokenizer, fp32 encoder). Full HF ids only; no fallback ids (a failed load is a FAIL, never a silent swap).
+    dtype is forced to float32: transformers 5 loads the checkpoint's dtype by default, and an fp16 checkpoint
+    (c5-r2 s21: microsoft/mdeberta-v3-base) gives fp16 master weights -> 'Attempting to unscale FP16 gradients'.
+    Every arm that already ran loaded fp32 weights (else it would have crashed the same way): no change for them."""
+    import torch
+    from transformers import AutoModel
+    tok = load_tokenizer(hf_id, log)
+    enc = AutoModel.from_pretrained(hf_id, dtype=torch.float32)
+    if getattr(tok, "c5_fallback", None):   # only a fallback tokenizer is checked (the default path ran in r1/r2)
+        check_tokenizer(tok, enc.config, hf_id)
     if ckpt:   # non-reentrant (reentrant checkpointing gives no encoder grads when inputs need no grad; Task 10)
         enc.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     return tok, enc
@@ -62,8 +147,7 @@ class EncRunner:
 
     def tokenize(self, captions):
         if self.tok is None:
-            from transformers import AutoTokenizer
-            self.tok = AutoTokenizer.from_pretrained(self.hf)
+            self.tok = load_tokenizer(self.hf)
         enc = self.tok(self.norm(captions), truncation=True, max_length=self.max_len, add_special_tokens=True)
         ids = enc["input_ids"]
         check_ids(ids, self.n_vocab, self.arm)
@@ -73,8 +157,8 @@ class EncRunner:
         p = self.tok.pad_token_id
         return p if p is not None else (self.tok.eos_token_id or 0)
 
-    def build(self, dev):
-        tok, enc = load_encoder(self.hf, self.spec.get("ckpt", False))
+    def build(self, dev, log=None):
+        tok, enc = load_encoder(self.hf, self.spec.get("ckpt", False), log)
         self.tok = tok
         emb = enc.get_input_embeddings() if hasattr(enc, "get_input_embeddings") else None
         self.n_vocab = int(emb.num_embeddings) if emb is not None and hasattr(emb, "num_embeddings") else None
@@ -104,7 +188,7 @@ class EncRunner:
         torch.manual_seed(seed)
         np.random.seed(seed)
         rng = np.random.default_rng(seed)
-        net = self.build(dev)
+        net = self.build(dev, out)
         ids = self.tokenize(fit_df["caption"])
         lang = torch.tensor(fit_df["language"].map(self.lang_of).to_numpy())
         y = torch.tensor(fit_df["emotion"].map(data.EMOTIONS.index).to_numpy())
@@ -164,6 +248,10 @@ class EncRunner:
             ep_losses.append(tl / max(tn, 1))
             if max_steps is not None and step >= max_steps:
                 break
+        # c5-r1 s1: gradients of a trailing, never-stepped accumulation and the AdamW states stayed alive with the
+        # returned net; a K4 retry then built a second model next to them -> CUDA OOM. Free both here.
+        opt.zero_grad(set_to_none=True)
+        del opt, sched, scaler
         if stats is not None:
             st = dict(epoch_loss=ep_losses, first_loss=float(np.mean(first)) if first else float("nan"), steps=step,
                       nonfinite_batches=bad, secs=time.time() - t0, enc_grad_ok=grad_ok, n_fit=int(n),

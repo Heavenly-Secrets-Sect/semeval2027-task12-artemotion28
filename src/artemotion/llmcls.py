@@ -45,6 +45,35 @@ def build_ids(pre_ids, cap_ids, suf_ids, bos, max_len=MAX_LEN):
     return list(bos) + list(pre_ids) + list(cap_ids)[:room] + list(suf_ids)
 
 
+def special_prefix(tok, probe="Caption: a painting"):
+    """The ids the tokenizer itself puts BEFORE a text with add_special_tokens=True (e.g. Llama-3 <|begin_of_text|>,
+    Cohere <BOS_TOKEN>; nothing for Qwen3). Replaces the `getattr(tok, 'add_bos_token', True)` heuristic: under
+    transformers 5 a tokenizer can add its BOS through its post-processor while `add_bos_token` reads False, so the
+    model would see prompts without the BOS it was trained with."""
+    a = list(tok(probe, add_special_tokens=True)["input_ids"])
+    b = list(tok(probe, add_special_tokens=False)["input_ids"])
+    for i in range(len(a) - len(b) + 1):
+        if a[i:i + len(b)] == b:
+            return a[:i]
+    raise ValueError("special_prefix: the plain encoding is not inside the special-token encoding")
+
+
+DIVERGE_AFTER = 100          # optimiser steps after the warmup at which a full LLM job checks its running loss
+DIVERGE_MAX = float(np.log(8))   # running loss (last 200 micro-batches) must be below uniform (ln 8) by then
+
+
+def diverged(losses, step, warm, max_steps=None, after=None, limit=None):
+    """Early K4 for full LLM jobs (smoke / max_steps runs are never judged): at optimiser step warm + after, the mean
+    of the last 200 micro-batch losses must be < ln 8, else the job stops as FAILED_TRAINING instead of burning the
+    3.75 h cap (tiny-aya, the only LLM that trained in c5-r2: first-50 loss 2.2-2.4, 1.12 at step 1000)."""
+    after = DIVERGE_AFTER if after is None else after
+    limit = DIVERGE_MAX if limit is None else limit
+    if max_steps is not None or step != warm + after or not losses:
+        return None
+    m = float(np.mean(losses[-200:]))
+    return f"running loss {m:.4f} >= {limit:.4f} (ln 8) at step {step}" if m >= limit else None
+
+
 def expected_padded_tokens(lengths, bs, n_draws=300, seed=0):
     """Mean padded tokens per random micro-batch (bs x the batch's max length), by simulation."""
     L = np.asarray(lengths)
@@ -129,8 +158,7 @@ class LLMCls:
             self.beta_raw = torch.nn.Parameter(torch.full((n_lang,), lare.softplus_inv(lare.BETA_INIT), device=self.dev))
             self.bias_lang = torch.nn.Parameter(torch.zeros(n_lang, len(data.EMOTIONS), device=self.dev))
         self.pad = self.tok.pad_token_id if self.tok.pad_token_id is not None else self.tok.eos_token_id
-        bos = self.tok.bos_token_id
-        self.bos = [bos] if bos is not None and getattr(self.tok, "add_bos_token", True) else []
+        self.bos = special_prefix(self.tok)   # what the tokenizer adds itself (BOS or nothing); logged in the plan
         self.suf = self.tok(SUFFIX, add_special_tokens=False)["input_ids"]
         self.load_s = time.time() - t
         self._pre = {}
@@ -268,6 +296,9 @@ class LLMCls:
                 opt.zero_grad(set_to_none=True)
                 sched.step()
                 step += 1
+                why = diverged(losses, step, warm, max_steps)
+                if why:
+                    raise RuntimeError(f"FAILED_TRAINING: {why}")
                 if step % 100 == 0:
                     harness.heartbeat(f"[llm] step {step}/{total} loss {np.mean(losses[-200:]):.4f} ({time.time() - t0:.0f}s)", log)
         del opt

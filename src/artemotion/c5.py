@@ -138,7 +138,8 @@ def backbone_jobs(bb):
 
 
 # ---------------------------------------------------------------- cost table (T4 hours per job; PROPOSAL-v2 §4)
-COST_H = {
+# COST_H_V1 = the table c5-r1/r2 were BUILT with: it fixes the session map of sessions 1-22 (frozen, never edit).
+COST_H_V1 = {
     ("cv", "large96"): 1.8, ("dev", "large96"): 2.3,          # XLM-R-large class at 96 (measured 1.4-1.6 at 64)
     ("cv", "base96"): 0.55, ("dev", "base96"): 0.65,
     ("cv", "deb96"): 0.7, ("dev", "deb96"): 0.85,
@@ -151,29 +152,44 @@ COST_H = {
     ("fewshot", "fewshot"): 1.5, ("probes", "probes"): 0.3, ("probes", "e5probe"): 0.15, ("knn", "knn"): 0.2,
     ("cpu", "cpu"): 1.5,                                       # session 22, CPU hours per row (no GPU)
 }
+# COST_H = measured (c5-r1/r2 job_times.jsonl, single attempts, waits excluded; max over sessions, ~x1.1-1.2):
+# cv large96 1.43-1.64 h, dev large96 1.78-1.95, TAPT 1.40-1.42 (v1 0.8: s6 lost a job), cv base96 0.52-0.68,
+# dev base96 0.65-0.74, mmBERT@192 cv 0.87-0.94 / dev 1.08-1.14 (v1 0.7/0.85), tiny-aya cv 2.85-2.96 / dev 3.37
+# (v1 1.8), few-shot 1.63, e5 probe 0.12-0.13. Serengeti and mDeBERTa never ran: base96-derived estimates.
+# Used for planning (repair sessions 23-30), the JobClock priors and the plan table.
+COST_H = dict(COST_H_V1)
+COST_H.update({
+    ("cv", "base96"): 0.75, ("dev", "base96"): 0.85,
+    ("cv", "deb96"): 0.9, ("dev", "deb96"): 1.1,
+    ("cv", "se64"): 0.25, ("dev", "se64"): 0.3,
+    ("cv", "mmbert192"): 1.05, ("dev", "mmbert192"): 1.3,
+    ("cv", "llm3b"): 3.3, ("dev", "llm3b"): 3.75,
+    ("tapt", "tapt"): 1.7, ("fewshot", "fewshot"): 1.8,
+})
 SETUP_H = {"enc": 0.1, "tapt": 0.1, "llm": 0.25, "mono": 0.15, "cpu": 0.05}
 SMOKE_H = {"enc": 0.25, "tapt": 0.3, "llm": 0.45, "mono": 0.35, "cpu": 0.1}
 MAX_PLANNED_WALL_H = 8.5
 
 
-def job_cost(j):
+def job_cost(j, table=None):
+    table = COST_H if table is None else table
     arm = j["arm"]
     if j["kind"] == "tapt":
-        return COST_H[("tapt", "tapt")]
-    return COST_H[(j["kind"], ARMS[arm]["cost"])]
+        return table[("tapt", "tapt")]
+    return table[(j["kind"], ARMS[arm]["cost"])]
 
 
-def lane_wall(lane):
-    return float(sum(job_cost(j) for j in lane))
+def lane_wall(lane, table=None):
+    return float(sum(job_cost(j, table) for j in lane))
 
 
-def balance(jobs, n=2, start=None):
+def balance(jobs, n=2, start=None, table=None):
     """Greedy least-loaded assignment (dev jobs first, then the given order); returns lanes."""
     lanes, load = [[] for _ in range(n)], list(start or [0.0] * n)
     for j in sorted(jobs, key=lambda x: x["kind"] != "dev"):
         g = int(np.argmin(load))
         lanes[g].append(j)
-        load[g] += job_cost(j)
+        load[g] += job_cost(j, table)
     return lanes
 
 
@@ -187,13 +203,13 @@ def lane_order(lane):
     return sorted(lane, key=key)
 
 
-def _spread(units, n):
+def _spread(units, n, table=None):
     """Greedy least-loaded assignment of job units to n sessions (units in the given order: dev jobs first)."""
     parts, load = [[] for _ in range(n)], [0.0] * n
     for u in units:
         g = int(np.argmin(load))
         parts[g].extend(u)
-        load[g] += sum(job_cost(j) for j in u)
+        load[g] += sum(job_cost(j, table) for j in u)
     return parts
 
 
@@ -215,16 +231,17 @@ def _e5():
 def build_sessions():
     """session -> {release, kind, lanes: [[job, ...], [job, ...]]} for the full size (the smoke derives from it)."""
     S = {}
-    for k, part in enumerate(_spread(backbone_jobs("xl"), 5), start=1):
-        S[k] = {"release": "c5-r1", "kind": "enc", "lanes": [lane_order(x) for x in balance(part)]}
-    for k, part in enumerate(_spread(backbone_jobs("af"), 5), start=6):
+    V1 = COST_H_V1   # sessions 1-22 keep the map they were released with
+    for k, part in enumerate(_spread(backbone_jobs("xl"), 5, V1), start=1):
+        S[k] = {"release": "c5-r1", "kind": "enc", "lanes": [lane_order(x) for x in balance(part, table=V1)]}
+    for k, part in enumerate(_spread(backbone_jobs("af"), 5, V1), start=6):
         tapt = J("tapt", "af_lare_tapt_l96", 42)
-        t = job_cost(tapt)
-        lanes = balance(part, 2, start=[t, t])        # lane 1 waits for TAPT (it needs the adapted backbone)
+        t = job_cost(tapt, V1)
+        lanes = balance(part, 2, start=[t, t], table=V1)   # lane 1 waits for TAPT (it needs the adapted backbone)
         lanes[0] = [tapt] + lanes[0]
         S[k] = {"release": "c5-r1", "kind": "tapt", "lanes": [lane_order(x) for x in lanes], "tapt_wait": t}
-    for k, part in enumerate(_spread(backbone_jobs("gl") + backbone_jobs("se"), 2), start=11):
-        S[k] = {"release": "c5-r1", "kind": "enc", "lanes": [lane_order(x) for x in balance(part)]}
+    for k, part in enumerate(_spread(backbone_jobs("gl") + backbone_jobs("se"), 2, V1), start=11):
+        S[k] = {"release": "c5-r1", "kind": "enc", "lanes": [lane_order(x) for x in balance(part, table=V1)]}
     q, ll, ay, ta = "qwen3_8b", "llama31_8b", "ayaexp_8b", "tinyaya"
     fs = J("fewshot", "llm_qwen3_8b_fewshot8", 42, 0)
     llm_lanes = {
@@ -237,17 +254,69 @@ def build_sessions():
     }
     for k, lanes in llm_lanes.items():
         S[k] = {"release": "c5-r2", "kind": "llm", "lanes": lanes}
-    S[19] = {"release": "c5-r2", "kind": "mono", "lanes": [lane_order(x) for x in balance(_mono_jobs())]}
+    S[19] = {"release": "c5-r2", "kind": "mono", "lanes": [lane_order(x) for x in balance(_mono_jobs(), table=V1)]}
     S[20] = {"release": "c5-r2", "kind": "enc",
-             "lanes": [lane_order(x) for x in balance(cell_jobs("mmbert_plain_l192", SEEDS3, SEEDS3))]}
+             "lanes": [lane_order(x) for x in balance(cell_jobs("mmbert_plain_l192", SEEDS3, SEEDS3), table=V1)]}
     s21 = (cell_jobs("labse_plain_l96", (42,), (42,)) + cell_jobs("labse_lare_l96", (42,), (42,))
            + cell_jobs("mdeberta_plain_l96", (42,), (42,)))
     head = [_e5()] + [J("probes", a, 0) for a in PROBE_ARMS] + [J("knn", a, 0) for a in KNN_ARMS]
-    lanes = balance(s21, 2, start=[lane_wall(head), 0.0])
+    lanes = balance(s21, 2, start=[lane_wall(head, V1), 0.0], table=V1)
     lanes[0] = head + lanes[0]
     S[21] = {"release": "c5-r2", "kind": "enc", "lanes": [lane_order(x) for x in lanes]}
     S[22] = {"release": "c5-r2-cpu", "kind": "cpu", "lanes": [[J("cpu", a, 0) for a in CPU_ARMS]]}
+    S.update(repair_sessions(S))
     return S
+
+
+# ---------------------------------------------------------------- repair round c5-rep (sessions 23-30)
+# Every pre-registered cell that c5-r1 / c5-r2 did not deliver (cycles.md C5 'Repair'; PROTOCOL amendment c):
+#   r1 s1  cv:xl_lare_l96:s123_f1   first attempt failed K4, the retry OOMed (net not freed) -> the RETRY only (seed 1123)
+#   r1 s5  cv:xl_lare_l96:s123_f0, s2024_f0   replaced by K1 (in-session fire) -> rerun, K1 reported only
+#   r1 s6  cv:af_lare_tapt_l96:s2024_f1   HARD_STOP gate (TAPT wait counted as job time) -> rerun (+ TAPT)
+#   r1 s11 every Serengeti job (tokenizer TypeError); r1 s12 never ran (queued behind a 2nd version of the slug)
+#   r2 s13-s18 every 8B LLM job (s13/s17 never ran; s14/s15/s16/s18 smoke loss guard dropped Qwen/Llama/Aya)
+#   r2 s21 mdeberta_plain_l96 (fp16 checkpoint -> 'Attempting to unscale FP16 gradients')
+REPAIR = tuple(range(23, 31))
+REPAIR_RELEASE = "c5-rep"
+
+
+def _rep(j, **kw):
+    """A repair job: K1 is reported, never acted on (amendment c); extra keys ride along in the jobs file."""
+    return dict(j, k1="report", **kw)
+
+
+def repair_sessions(S):
+    R = {}
+    xl = [_rep(J("cv", "xl_lare_l96", 123, 1), retry_only=True, retry_of="c5-r1 s1"),
+          _rep(J("cv", "xl_lare_l96", 123, 0)), _rep(J("cv", "xl_lare_l96", 2024, 0))]
+    tapt = J("tapt", "af_lare_tapt_l96", 42)
+    af = _rep(J("cv", "af_lare_tapt_l96", 2024, 1))
+    # lane 0: TAPT, then the AF job (no wait) and one XL job; lane 1: two XL jobs (no AF job: never waits for TAPT)
+    R[23] = {"release": REPAIR_RELEASE, "kind": "tapt", "tapt_wait": 0.0,
+             "lanes": [[tapt, af, xl[2]], [xl[0], xl[1]]]}
+    s11 = [j for lane in S[11]["lanes"] for j in lane if j["arm"].startswith("se_")]
+    s12 = [j for lane in S[12]["lanes"] for j in lane]
+    gs = [_rep(j) for j in s11 + s12]
+    md = [_rep(j) for j in cell_jobs("mdeberta_plain_l96", (42,), (42,))]
+    # units: plain/LARE pairs of the same backbone, seed and fold together (as in r1); dev jobs alone
+    by = {}
+    for j in gs:
+        if j["kind"] == "cv":
+            by.setdefault((ARMS[j["arm"]]["backbone"], j["seed"], j["fold"]), []).append(j)
+    units = [[j] for j in gs if j["kind"] == "dev"] + list(by.values()) + [[j] for j in md]
+    for k, part in enumerate(_spread(units, 2), start=24):
+        R[k] = {"release": REPAIR_RELEASE, "kind": "enc", "lanes": [lane_order(x) for x in balance(part)]}
+    q, ll, ay = "qwen3_8b", "llama31_8b", "ayaexp_8b"
+    L = lambda m, kind, f=None: _rep(_llm(m, kind, f))
+    e5 = _rep(_e5())
+    llm = {26: [[e5, L(q, "cv", 0), L(q, "cv", 1)], [L(q, "cv", 2), L(q, "cv", 3)]],
+           27: [[e5, L(ll, "cv", 0), L(ll, "cv", 1)], [L(ll, "cv", 2), L(ll, "cv", 3)]],
+           28: [[e5, L(ay, "cv", 0), L(ay, "cv", 1)], [L(ay, "cv", 2), L(ay, "cv", 3)]],
+           29: [[e5, L(q, "cv", 4), L(ll, "cv", 4)], [L(q, "dev"), L(ll, "dev")]],
+           30: [[e5, L(ay, "cv", 4)], [L(ay, "dev")]]}
+    for k, lanes in llm.items():
+        R[k] = {"release": REPAIR_RELEASE, "kind": "llm", "lanes": lanes}
+    return R
 
 
 SESSIONS = build_sessions()
@@ -261,11 +330,12 @@ def planned_wall(k):
     """Planned wall (h) of a session: setup + smoke + the slowest lane (lane 1 of a TAPT session starts after TAPT)."""
     s = SESSIONS[k]
     lanes = s["lanes"]
+    table = COST_H if s["release"] == REPAIR_RELEASE else COST_H_V1   # r1/r2: the plan they were released with
     walls = []
     for i, lane in enumerate(lanes):
-        w = lane_wall(lane)
+        w = lane_wall(lane, table)
         if s["kind"] == "tapt" and i == 1:
-            w += s["tapt_wait"]
+            w += s.get("tapt_wait", 0.0)
         walls.append(w)
     return SETUP_H[s["kind"]] + SMOKE_H[s["kind"]] + max(walls)
 
@@ -281,7 +351,7 @@ def plan_table():
 
 
 # ================================================================ sizes, sanity
-SIZES = {"smoke": dict(n_paintings=240, max_steps=3, loss_max=3.0, min_classes=1, max_top_share=1.0),
+SIZES = {"smoke": dict(n_paintings=240, max_steps=3, loss_max=None, min_classes=1, max_top_share=1.0),
          "full": dict(n_paintings=None, max_steps=None, loss_max=1.5, min_classes=4, max_top_share=0.8)}
 
 
@@ -292,8 +362,8 @@ def train_ok(stats, size):
     el = stats.get("epoch_loss") or []
     if not el or not np.all(np.isfinite(el)) or not np.isfinite(stats.get("first_loss", np.nan)):
         return False, f"non-finite or missing loss {el}"
-    if el[-1] >= lim:
-        return False, f"final-epoch loss {el[-1]:.4f} >= {lim}"
+    if size == "full" and el[-1] >= lim:   # a smoke run (3 steps) is never judged on its loss level (c5-r2
+        return False, f"final-epoch loss {el[-1]:.4f} >= {lim}"   # s14-s18: an untrained head starts above ln 8)
     if not stats.get("enc_grad_ok"):
         return False, "the encoder / adapters never received a gradient"
     if size == "full":   # 'a fold that never trained': the LARE start (= the floor) can already be below the limit
@@ -302,7 +372,8 @@ def train_ok(stats, size):
             return False, f"GradScaler skipped {sk}/{steps} optimiser steps (fp16 overflow): the model barely trained"
         if stats.get("lare") and not el[-1] < stats["first_loss"]:
             return False, f"LARE combined loss did not fall below its start ({el[-1]:.4f} >= {stats['first_loss']:.4f})"
-    return True, f"final-epoch loss {el[-1]:.4f} < {lim}"
+    return True, (f"final-epoch loss {el[-1]:.4f} < {lim}" if size == "full" else
+                  f"smoke: finite loss {el[-1]:.4f}, gradients ok (loss level not judged)")
 
 
 def pred_ok(logp, size):
@@ -487,6 +558,9 @@ def cmd_anchors(a):
     return 0
 
 
+WAITED = [0.0]   # seconds this process spent in wait_for since the worker's last reset (excluded from job times)
+
+
 def wait_for(paths, out, what, poll=15, builder=True, fail=()):
     """Block until every path exists. builder=True: the paths are anchors-builder outputs, so fail as soon as the builder
     has finished without them; fail=(marker paths): fail as soon as one exists (the producing job failed). Never past
@@ -502,6 +576,7 @@ def wait_for(paths, out, what, poll=15, builder=True, fail=()):
             raise RuntimeError(f"{what}: the producing job failed ({bad})")
         harness.check_deadline(600)
         time.sleep(poll)
+    WAITED[0] += time.time() - t0
     if time.time() - t0 > 30:
         ft._log(out, f"[wait] {what}: waited {time.time() - t0:.0f}s")
 
@@ -627,17 +702,22 @@ def segmenter_for(spec):
     return _SEGMENTERS["vncorenlp"]
 
 
-def fit_checked(run, fit_df, anchor, seed, ctx, tag):
-    """K4 training sanity with one retry at seed + 1000, else FAILED_TRAINING."""
+def fit_checked(run, fit_df, anchor, seed, ctx, tag, retry_only=False):
+    """K4 training sanity with one retry at seed + 1000, else FAILED_TRAINING. retry_only: the first attempt already
+    failed K4 in an earlier session (logged there), so only the retry runs (repair round, amendment c)."""
     why = ""
-    for off in (0, 1000):
+    offs = (1000,) if retry_only and ctx.size == "full" else (0, 1000)
+    for off in offs:
         st = {}
         net, dev = run.fit(fit_df, seed + off, ctx.out, anchor=anchor, max_steps=SIZES[ctx.size]["max_steps"], stats=st)
         ok, why = train_ok(st, ctx.size)
         if ok:
-            return net, dev, dict(st, seed_used=seed + off, sanity=why)
-        ctx.log(f"[{tag}] training sanity failed (seed {seed + off}): {why}" + ("; retrying" if off == 0 else ""))
-        ft.free(net)
+            return net, dev, dict(st, seed_used=seed + off, sanity=why, retry_only=bool(retry_only))
+        ctx.log(f"[{tag}] training sanity failed (seed {seed + off}): {why}" + ("; retrying" if off != offs[-1] else ""))
+        # c5-r1 s1: `ft.free(net)` only dropped free()'s own reference; this frame still held the model, so the retry
+        # built a second XLM-R-large next to it -> CUDA OOM. Drop OUR reference, then collect.
+        net = None
+        _gc()
     raise RuntimeError(f"FAILED_TRAINING: {why}")
 
 
@@ -692,7 +772,8 @@ def enc_cv_job(ctx, job):
     if spec["lare"]:
         a_fit, a_te = load_cv_anchor(ctx.out, seed, f, fit_df, te)
     run, used = enc_runner(ctx, arm)
-    net, dev, st = fit_checked(run, fit_df.reset_index(drop=True), a_fit, seed, ctx, job_id(job))
+    net, dev, st = fit_checked(run, fit_df.reset_index(drop=True), a_fit, seed, ctx, job_id(job),
+                               retry_only=bool(job.get("retry_only")))
     try:
         comb, dense = run.predict(net, dev, te, a_te)
     finally:
@@ -729,7 +810,8 @@ def enc_dev_job(ctx, job):
     if spec["lare"]:
         a_fit, a_te = load_dev_anchor(ctx.out, seed, fit_df, inp)
     run, used = enc_runner(ctx, arm)
-    net, dev, st = fit_checked(run, fit_df.reset_index(drop=True), a_fit, seed, ctx, job_id(job))
+    net, dev, st = fit_checked(run, fit_df.reset_index(drop=True), a_fit, seed, ctx, job_id(job),
+                               retry_only=bool(job.get("retry_only")))
     try:
         comb, dense = run.predict(net, dev, inp, a_te)
     finally:
@@ -817,6 +899,7 @@ def llm_job(ctx, job):
             m.predict(cand.head(2 * p["bs"] * 2), bs=2 * p["bs"])
             p["row_s"] = (time.time() - t) / (4 * p["bs"])
             p["worst_prompt_tokens"] = len(seqs[0])
+            p["bos_prefix"] = list(m.bos)
             ctx.llm_plan[model] = p
             llmcls.save_json(ctx.out / "llm" / f"plan_{model}.json", p)
         p = ctx.llm_plan[model]
@@ -1096,7 +1179,8 @@ def resolve(ctx, j):
     a = ARMS[j["arm"]]
     if j["arm"] in dropped_arms(ctx.out):
         return None, f"arm dropped: {dropped_arms(ctx.out)[j['arm']]}"
-    if ctx.size == "full" and a.get("lare") and a.get("backbone") and j["kind"] in ("cv", "dev"):
+    if ctx.size == "full" and a.get("lare") and a.get("backbone") and j["kind"] in ("cv", "dev") \
+            and j.get("k1", "act") == "act":   # repair jobs: K1 reported, never acted on (amendment c)
         st = k1_state(ctx.out, a["backbone"])
         if st and not st["pass"]:
             return k1_replacement(j), f"K1 fired ({st}): replaced"
@@ -1116,6 +1200,13 @@ def _gc():
             torch.cuda.empty_cache()
     except ImportError:
         pass
+
+
+def job_secs(t0):
+    """A job's own duration: wall time minus the time spent waiting for the anchors builder / TAPT / e5 (c5-r1 s6:
+    the TAPT wait was counted, the cv_large96 estimate became 1.3 x 3.03 h and the HARD_STOP gate skipped a job
+    that needed 1.6 h with 3.9 h left)."""
+    return max(0.0, time.time() - t0 - WAITED[0])
 
 
 def cmd_worker(a):
@@ -1146,15 +1237,19 @@ def cmd_worker(a):
         harness.heartbeat(f"[worker] start {job_id(j)}", log, i, len(jobs))
         _gc()
         t = time.time()
+        WAITED[0] = 0.0
         try:
             run_job(ctx, j)
-            ck.record(kind_of(j), time.time() - t, True, job_id(j))
+            ck.record(kind_of(j), job_secs(t), True, job_id(j))
         except Exception as e:  # noqa: BLE001  recorded with its time; the session report checks completeness
-            ck.record(kind_of(j), time.time() - t, False, f"{job_id(j)} {type(e).__name__}")
+            ck.record(kind_of(j), job_secs(t), False, f"{job_id(j)} {type(e).__name__}")
+            import traceback
+            tb = traceback.format_exc()
             f = job_file(out, j).with_suffix(".failed")
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(f"{type(e).__name__}: {e}\nsecs {time.time() - t:.0f}\n")
-            ctx.log(f"[worker] {job_id(j)} FAILED after {time.time() - t:.0f}s: {type(e).__name__}: {e}")
+            f.write_text(f"{type(e).__name__}: {e}\nsecs {time.time() - t:.0f}\n\n{tb}")
+            ctx.log(f"[worker] {job_id(j)} FAILED after {time.time() - t:.0f}s: {type(e).__name__}: {e}\n"
+                    + "".join("    | " + x + "\n" for x in tb.strip().splitlines()[-25:]))
             if isinstance(e, harness.Deadline):
                 break
             if size == "smoke":
@@ -1285,12 +1380,13 @@ def report(out, k, size):
         lines.append(f"FAIL: confirmatory arms dropped {lost}" + (f"; continuing with {conf_live}" if conf_live else ""))
         if size == "full" or not conf_live:   # smoke: fail only when no confirmatory backbone is left
             rc = 1
+    k1_acts = any(j.get("k1", "act") == "act" for lane in lanes for j in lane)
     for bb in ("xl", "af", "gl", "se"):
         st = k1_state(out, bb)
         if st:
             rep[f"k1_{bb}"] = st
             lines.append(f"K1 {bb}: LARE {st['lare_f1']:.4f} vs floor {st['floor_f1']:.4f} -> "
-                         f"{'pass' if st['pass'] else ('FIRED' if size == 'full' else 'would fire (smoke: not acted on)')}")
+                         f"{'pass' if st['pass'] else ('FIRED' if size == 'full' and k1_acts else 'would fire (' + ('smoke' if size == 'smoke' else 'repair') + ': not acted on)')}")
     for p in sorted(out.glob("k3_*.json")):
         rep[p.stem] = json.loads(p.read_text())
     tp = out / "tapt" / "result.json"
@@ -1841,7 +1937,7 @@ def cmd_plan(a):
     for r in rows:
         print(f"s{r['session']:>2} {r['release']:<10} {r['kind']:<5} jobs {r['jobs']:>3}  wall {r['planned_wall_h']:>5.2f} h  "
               f"T4-GPU-h {r['t4_gpu_h']:>5.1f}  {','.join(r['arms'])}")
-    for rel in ("c5-r1", "c5-r2", "c5-r2-cpu"):
+    for rel in ("c5-r1", "c5-r2", "c5-r2-cpu", REPAIR_RELEASE):
         print(rel, "total T4-GPU-h", round(sum(r["t4_gpu_h"] for r in rows if r["release"] == rel), 1))
     return 0
 

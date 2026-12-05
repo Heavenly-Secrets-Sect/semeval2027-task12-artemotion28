@@ -153,7 +153,7 @@ class EncRunnerTest(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.p1 = mock.patch.object(enc5, "load_encoder", lambda hf, ckpt: (FakeTok(), fake_encoder()))
+        self.p1 = mock.patch.object(enc5, "load_encoder", lambda hf, ckpt, *a: (FakeTok(), fake_encoder()))
         self.p1.start()
         self.spec = dict(c5.ARMS["xl_lare_l96"])
 
@@ -769,7 +769,7 @@ class SessionJobsTest(unittest.TestCase):
     def setUp(self):
         from artemotion import cv
         self.tmp = tempfile.TemporaryDirectory()
-        self.p1 = mock.patch.object(enc5, "load_encoder", lambda hf, ckpt: (FakeTok(), fake_encoder()))
+        self.p1 = mock.patch.object(enc5, "load_encoder", lambda hf, ckpt, *a: (FakeTok(), fake_encoder()))
         self.p1.start()
         tr, inp = synth_world()
         ctx = c5.Ctx.__new__(c5.Ctx)
@@ -967,6 +967,7 @@ class LLMJobTest(SessionJobsTest):
             def __init__(self, hf, n_lang, anchor=False):
                 self.m = fake_llm_instance()
                 self.load_s = 1.0
+                self.bos = self.m.bos
 
             def encode(self, fr):
                 return self.m.encode(fr)

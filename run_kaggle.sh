@@ -242,7 +242,8 @@ PY
     esac
     ;;
   c5_round)
-    # C5 (c5-r1 sessions 1-12, c5-r2 sessions 13-21 GPU + 22 CPU; cycles.md C5, PROTOCOL 2026-12-05). Every session
+    # C5 (c5-r1 sessions 1-12, c5-r2 sessions 13-21 GPU + 22 CPU, repair c5-rep 23-30; cycles.md C5, PROTOCOL
+    # 2026-12-05 + amendments b, c). Every session
     # SELF-SMOKES its own arms first (same code, --size smoke into $PACK/smoke) and exits 9 within minutes when a
     # confirmatory family fails (an exploratory arm that fails is dropped and logged). Environment = the c4-r1 Kaggle
     # image as is (torch 2.11.0+cu130, transformers 5.20.2, nothing upgraded, never `pip install -U`); LLM sessions add
@@ -254,7 +255,7 @@ PY
     # Task 4 c2-r2 s5-s7: transformers 5.x kernelizes layers with Hub kernels unless USE_HUB_KERNELS is false, which
     # fails under HF_HUB_OFFLINE (Llama rotary). The c4-r1 image has no `kernels` package, but never rely on that.
     export USE_HUB_KERNELS=0
-    KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-22" >&2; exit 4; }
+    KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-30" >&2; exit 4; }
     echo "c5 session $SESSION kind $KIND"
     [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
     [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
