@@ -9,7 +9,7 @@
 #   s29     Qwen3-8B + Llama-3.1-8B f4 and dev; s30 Aya-expanse-8B f4 and dev                                 8.35 / 4.6 h
 # Merge: `python -m artemotion.c5 merge --roots <unzipped c5-r1, c5-r2 and c5-rep sessions> --c4-roots <c4-r1 s1..s10>`.
 notebook: artemotion28-ci2       # NEW dedicated CI slug for the repair (never the stuck artemotion28-ci)
-sessions: [23, 24, 25, 26, 27, 28, 29, 30]   # c5-rep
+sessions: [23, 24, 25, 26, 27, 28]   # c5-rep (s29/s30 held until s26-s28 report K3; release them from main later)
 accelerator: gpu       # 2 x Tesla T4
 internet: true         # clone the repo and the task data, download the models once (prefetch), then offline
 budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h; planned wall <= 8.5 h
