@@ -296,6 +296,12 @@ class RepairMapTest(unittest.TestCase):
         self.assertEqual(len([j for lane in c5.SESSIONS[12]["lanes"] for j in lane]), 36)
         self.assertEqual(c5.COST_H[("tapt", "tapt")], 1.7)
 
+    def test_manifest(self):
+        txt = (ROOT / "kaggle-run.yml").read_text()
+        self.assertRegex(txt, r"(?m)^notebook: artemotion28-ci2\b")
+        self.assertRegex(txt, r"(?m)^sessions: \[23, 24, 25, 26, 27, 28, 29, 30\]")
+        self.assertRegex(txt, r"(?m)^budget_hours: 11\.5\b")
+
 
 if __name__ == "__main__":
     unittest.main()
