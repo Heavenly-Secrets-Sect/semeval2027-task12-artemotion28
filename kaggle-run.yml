@@ -1,19 +1,17 @@
-# Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
-# Round c5-rep (built 2026-12-05, NOT released): stage c5_round, repair sessions 23-30 (cycles.md C5 'Repair',
-# PROTOCOL amendment c). NEW notebook slug: the old slug artemotion28-ci still has stuck queued versions on two
-# accounts (c5-r1 s12, c5-r2 s13/s17 never ran because two sessions of one slug went to the same account).
-# Every session first SELF-SMOKES its own arms. Session -> arms (python -m artemotion.c5 plan), planned wall:
-#   s23     TAPT + af_lare_tapt_l96 s2024_f1; xl_lare_l96 s123_f1 (retry seed 1123 only), s123_f0, s2024_f0   5.7 h
-#   s24-s25 Glot500 (c5-r1 s12 half) + every Serengeti job (s11 + s12) + mdeberta_plain_l96 (seed 42, CV + dev) 7.3 / 7.1 h
-#   s26-s28 Qwen3-8B / Llama-3.1-8B / Aya-expanse-8B f0-f3 (+ e5 probe for K3)                               8.35 h each
-#   s29     Qwen3-8B + Llama-3.1-8B f4 and dev; s30 Aya-expanse-8B f4 and dev                                 8.35 / 4.6 h
-# Merge: `python -m artemotion.c5 merge --roots <unzipped c5-r1, c5-r2 and c5-rep sessions> --c4-roots <c4-r1 s1..s10>`.
-notebook: artemotion28-ci2       # NEW dedicated CI slug for the repair (never the stuck artemotion28-ci)
-sessions: [23, 24, 25, 26, 27, 28, 29, 30]   # c5-rep
-accelerator: gpu       # 2 x Tesla T4
-internet: true         # clone the repo and the task data, download the models once (prefetch), then offline
-budget_hours: 11.5     # bot max; Kaggle limit 12 h; the script's own HARD_STOP is T0 + 10.25 h; planned wall <= 8.5 h
-est_hours: 8.4         # per session planned wall (measured cost table): see above
-secrets: ["HF_TOKEN"]  # model prefetch only (gated Llama / Aya); unset before any training, never printed
+# Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci). FINAL FIT round ff-r1
+# (built 2026-12-12; cycles.md FF; PROTOCOL 2026-12-12; code src/artemotion/ff.py). To release: copy this file to
+# kaggle-run.yml, commit, then `gh release create <tag> --target <that commit>` (owner OK needed). A rerun needs a new
+# commit. One slug per manifest, so two ff sessions never queue as two versions of one notebook on one account.
+# ff-r1-s1: stage ff_fit, session 1 = XLM-R-base text_base + mm_base fine-tunes (C1 config) and the e5-large per-language
+# probes, seeds 42/123/2024/7/99, fit on train+val, uploaded to the PRIVATE HF repo of configs/FF_final.json (hf_repo).
+# Planned wall about 3.8 h on 2 x T4 = about 7.6 T4-GPU-h (c4-r1 dev fits measured 1890-2140 s per fit on one T4).
+# Rerun of one family after a failure: sessions [2] (text) or [3] (mm) on a new commit; seeds on the hub are skipped.
+notebook: artemotion28-ff-fit
+sessions: [1]
+accelerator: gpu        # 2 x Tesla T4
+internet: true          # clone, model downloads (all ungated), HF upload
+budget_hours: 11.5      # bot max; HARD_STOP = T0 + 10.25 h; planned wall about 3.8 h
+est_hours: 3.8
+secrets: ["HF_TOKEN"]   # WRITE scope (create the private repo, upload); never printed
 setup: ""
-run: "STAGE=c5_round bash run_kaggle.sh {session}"
+run: "STAGE=ff_fit bash run_kaggle.sh {session}"
