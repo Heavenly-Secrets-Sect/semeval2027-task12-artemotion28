@@ -1,0 +1,17 @@
+# Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci). FINAL FIT round ff-r1
+# (built 2026-12-12; cycles.md FF; PROTOCOL 2026-12-12; code src/artemotion/ff.py). To release: copy this file to
+# kaggle-run.yml, commit, then `gh release create <tag> --target <that commit>` (owner OK needed). A rerun needs a new
+# commit. One slug per manifest, so two ff sessions never queue as two versions of one notebook on one account.
+# ff-r1-s6: stage ff_test, session 6 (CPU) = ST3 TEST (C0 ridge floor on CLIP B/32 + L/14, train+val). Release on or
+# after 10 Jan 00:00 UTC once phase_inputs/test/st3_test.csv and the test images are on github.com/artemotion-28/
+# artemotion-28 (else put them in the private HF dataset test_hf_dataset of configs/FF_final.json, same layout).
+# ST3 closes 16 Jan 23:59 UTC and is locked: submit by about 12-14 Jan.
+notebook: artemotion28-ff-st3
+sessions: [6]
+accelerator: none
+internet: true
+budget_hours: 11.5
+est_hours: 1.0
+secrets: ["HF_TOKEN"]   # only for the HF dataset fallback of the test input
+setup: ""
+run: "STAGE=ff_test bash run_kaggle.sh {session}"

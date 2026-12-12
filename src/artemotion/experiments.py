@@ -61,10 +61,12 @@ def dev_st3(w, spec):
     return {"contrast": metrics.st3_contrast(va, q), "logloss": metrics.st3_logloss(va, q)}
 
 
-def predict_st3(w, spec, phase):
-    """Dev: fit on train. Test: fit on train+val (all released paintings)."""
-    fit = w.shares[w.shares["split"] == "train"] if phase == "dev" else w.shares
-    test = data.phase_input(phase, "st3").copy()
+def predict_st3(w, spec, phase, test=None, fit_all=None):
+    """Dev: fit on train. Test: fit on train+val (all released paintings). `test` overrides the phase input frame and
+    `fit_all` the fit set (ff-r1 rehearsal: the test path, fit on train+val, run on the dev input)."""
+    fit_all = (phase != "dev") if fit_all is None else fit_all
+    fit = w.shares if fit_all else w.shares[w.shares["split"] == "train"]
+    test = (data.phase_input(phase, "st3") if test is None else test).copy()
     emb = w.emb(spec["emb"], test["image"].str.strip())
     img = pd.concat([w.image, test.drop_duplicates("painting").set_index("painting")["image"].str.strip()])
     img = img[~img.index.duplicated()]
@@ -112,10 +114,12 @@ def dev_st2_frame(w):
     return dev.merge(gold, on=["painting", "target_language"], how="left")
 
 
-def predict_st2(w, spec, phase, seed=42):
-    fit = w.shares[w.shares["split"] == "train"] if phase == "dev" else w.shares
+def predict_st2(w, spec, phase, seed=42, test=None, fit_all=None):
+    """Dev: fit on train. Test: fit on train+val. `test` / `fit_all` override the input frame and the fit set."""
+    fit_all = (phase != "dev") if fit_all is None else fit_all
+    fit = w.shares if fit_all else w.shares[w.shares["split"] == "train"]
     fit = fit.reset_index(drop=True)
-    test = data.phase_input(phase, "st2").rename(columns={"source_p_positive": "source_p"})
+    test = (data.phase_input(phase, "st2") if test is None else test).rename(columns={"source_p_positive": "source_p"})
     q = st2_model(spec).fit(st2_train_triples(fit, seed), fit).predict(test)
     return test.assign(p_positive=np.asarray(q).round(6))[["painting", "source_language", "target_language", "p_positive"]]
 

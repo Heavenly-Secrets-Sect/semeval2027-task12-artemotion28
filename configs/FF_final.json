@@ -1,0 +1,31 @@
+{
+  "id": "FF_final",
+  "frozen": "2026-12-12 (PROTOCOL.md change log 2026-12-12, before any ff-r1 result)",
+  "hf_repo": "kietnt0603/semeval2027-task12-artemotion28-finalfit",
+  "test_hf_dataset": "kietnt0603/semeval2027-task12-artemotion28-test",
+  "seeds": [42, 123, 2024, 7, 99],
+  "min_seeds": 3,
+  "tau": 0.5,
+  "st1": {
+    "components": {"b3": ["floor", "e5", "ft"], "b2": ["floor", "e5"], "floor": ["floor"]},
+    "arms": {"text": {"ft": "text_base", "e5": "fe_e5l_perlang_text"}, "mm": {"ft": "mm_base", "e5": "fe_e5l_perlang_mm"}},
+    "floor": {"text": {"C": 3.0, "scale": 0.0}, "mm": {"C": 3.0, "scale": 1.0}},
+    "weights_source": "outputs/c4/report_c4_merged.json (c4-r1, commit 7b3ffb2): blends.<b>.per_seed.<seed>.w_all_rows = weights chosen on ALL train OOF rows of that seed (train only, never dev)",
+    "weights": {
+      "b3": {
+        "text": {"42": [0.5, 0.3, 0.2], "123": [0.5, 0.3, 0.2], "2024": [0.4, 0.3, 0.3], "7": [0.5, 0.3, 0.2], "99": [0.5, 0.3, 0.2]},
+        "mm": {"42": [0.5, 0.2, 0.3], "123": [0.4, 0.3, 0.3], "2024": [0.5, 0.2, 0.3], "7": [0.5, 0.2, 0.3], "99": [0.6, 0.1, 0.3]}
+      },
+      "b2": {
+        "text": {"42": [0.5, 0.5], "123": [0.5, 0.5], "2024": [0.5, 0.5], "7": [0.5, 0.5], "99": [0.5, 0.5]},
+        "mm": {"42": [0.6, 0.4], "123": [0.6, 0.4], "2024": [0.6, 0.4], "7": [0.6, 0.4], "99": [0.5, 0.5]}
+      }
+    }
+  },
+  "st2": {"model": "shrink", "C": 1.0, "seed": 42},
+  "st3": {"model": "ridge", "emb": "cat", "lam_shared": 10, "lam_lang": 10},
+  "dev_reference": {
+    "source": "outputs/baseline/report_dev.json (C0, commit fc8e053) = the Codabench dev scores (2026-12-04)",
+    "st1_text": 0.5592, "st1_mm": 0.5645, "st2_s42": 0.7260, "st3": 0.4488, "tolerance": 0.003
+  }
+}

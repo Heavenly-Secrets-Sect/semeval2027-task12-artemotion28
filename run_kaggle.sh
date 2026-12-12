@@ -59,6 +59,7 @@ if [ "$MODE" = "outer" ]; then
   trap 'echo "TERM received by outer"; exit 143' TERM INT
   NEED_GPU=1
   [ "$STAGE" = c5_round ] && [ "$SESSION" = 22 ] && NEED_GPU=0   # c5-r2 CPU session (accelerator: none)
+  case "$STAGE" in ff_dry|ff_test) NEED_GPU=0 ;; esac            # ff-r1 CPU sessions (accelerator: none)
   [ "$NEED_GPU" = 0 ] || nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
   LIMIT=$(( HARD_STOP + 1800 - $(date +%s) ))
   [ "$LIMIT" -gt 60 ] || { echo "no time left (LIMIT=$LIMIT s)" >&2; exit 5; }
@@ -293,6 +294,38 @@ PY
     hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
     hb "self-smoke passed"
     python3 -m artemotion.c5 session --session "$SESSION" --size full --out "$PACK"
+    ;;
+  ff_fit|ff_dry|ff_test)
+    # FINAL FIT (round ff-r1, cycles.md FF, PROTOCOL 2026-12-12; code src/artemotion/ff.py). Sessions:
+    #   ff_fit  (GPU)  1 text + mm | 2 text only | 3 mm only: train+val fits -> PRIVATE HF repo (seeds already there skipped)
+    #   ff_dry  (CPU)  4 C0 reproduction on dev + ST2/ST3 test-path rehearsal | 5 ST1 final system on dev from the HF repo
+    #   ff_test (CPU)  6 ST3 test (from 10 Jan) | 7 ST2 test (from 17 Jan 00:00 UTC) | 8 ST1 test (from 17 Jan 06:00 UTC)
+    # Test input: the fresh clone below (organisers add phase_inputs/test/ + test images to GitHub); if the clone lacks it,
+    # the private HF dataset in configs/FF_final.json test_hf_dataset (same layout). Environment = the image as is
+    # (nothing installed or upgraded; versions vs the c4-r1 pin -> env_check.json, drift logged). HF_TOKEN from the
+    # manifest secrets is never printed. Every session SELF-SMOKES (same code, --size smoke into $PACK/smoke, the real
+    # HF calls: a 12 MB upload/download/delete self-test in ff_fit) and exits 9 within minutes on failure.
+    # Full-run exit codes: 0 ok, 1 gate or missing output, 6 test input missing, 20 ST1 fallback used (zip still written).
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false ARTEMOTION_CACHE="/kaggle/temp/cache"
+    export HF_HOME="${HF_HOME:-/kaggle/temp/hf}" FF_ART_DIR="/kaggle/temp/ff_art" FF_WEIGHTS_DIR="/kaggle/temp/ff_weights"
+    export FF_BASE_DIR="/kaggle/temp/ff_base" USE_HUB_KERNELS=0
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
+    git -C "$TASK" log -1 --format='task repo commit %h %ci' || true
+    ls "$TASK/phase_inputs/test" 2>/dev/null | sed 's/^/task repo phase_inputs\/test: /' || echo "task repo has no phase_inputs/test yet"
+    pip freeze > "$PACK/env.txt" 2>/dev/null || true
+    python3 -m artemotion.ff env --stage "$STAGE" --out "$PACK" || { echo "FATAL core imports / versions failed" >&2; exit 8; }
+    if [ "$STAGE" != ff_dry ] || [ "$SESSION" != 4 ]; then
+      [ -n "${HF_TOKEN:-}" ] || { echo "FATAL HF_TOKEN not set (manifest secrets: [\"HF_TOKEN\"])" >&2; exit 7; }
+    fi
+    if [ "$STAGE" = ff_fit ]; then NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2; export NUM_GPUS="$NG"; fi
+    hb "setup done"
+    python3 -m artemotion.ff session --stage "$STAGE" --session "$SESSION" --size smoke --out "$PACK/smoke" \
+      || { echo "SELF-SMOKE FAILED (stage $STAGE session $SESSION): see smoke/ft_progress.log" >&2; exit 9; }
+    hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+    hb "self-smoke passed"
+    python3 -m artemotion.ff session --stage "$STAGE" --session "$SESSION" --size full --out "$PACK"
+    ls -l "$PACK/submission" 2>/dev/null || true
     ;;
   harness_selftest)
     # local/CI check of the kill path: a background group and a foreground job that outlive HARD_STOP
