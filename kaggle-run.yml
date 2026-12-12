@@ -2,16 +2,14 @@
 # (built 2026-12-12; cycles.md FF; PROTOCOL 2026-12-12; code src/artemotion/ff.py). To release: copy this file to
 # kaggle-run.yml, commit, then `gh release create <tag> --target <that commit>` (owner OK needed). A rerun needs a new
 # commit. One slug per manifest, so two ff sessions never queue as two versions of one notebook on one account.
-# ff-r1-s1: stage ff_fit, session 1 = XLM-R-base text_base + mm_base fine-tunes (C1 config) and the e5-large per-language
-# probes, seeds 42/123/2024/7/99, fit on train+val, uploaded to the PRIVATE HF repo of configs/FF_final.json (hf_repo).
-# Planned wall about 3.8 h on 2 x T4 = about 7.6 T4-GPU-h (c4-r1 dev fits measured 1890-2140 s per fit on one T4).
-# Rerun of one family after a failure: sessions [2] (text) or [3] (mm) on a new commit; seeds on the hub are skipped.
-notebook: artemotion28-ff-fit
-sessions: [1]
-accelerator: gpu        # 2 x Tesla T4
-internet: true          # clone, model downloads (all ungated), HF upload
-budget_hours: 11.5      # bot max; HARD_STOP = T0 + 10.25 h; planned wall about 3.8 h
-est_hours: 3.8
-secrets: ["HF_TOKEN"]   # WRITE scope (create the private repo, upload); never printed
+# ff-r1-s4: stage ff_dry, session 4 (CPU) = C0 reproduction on dev (ST3 .4488, ST2 seed-42 .7260, ST1 floor .5592 /
+# .5645 + decoy gate, tolerance .003) and the ST2 / ST3 test path (fit train+val) rehearsed on the dev inputs; zips
+# validated. Independent of the GPU fit: release now (must pass before 8 Jan, ST3 test day is 10 Jan).
+notebook: artemotion28-ff-dry
+sessions: [4]
+accelerator: none       # CPU session
+internet: true          # clone, CLIP B/32 + L/14 downloads
+budget_hours: 11.5
+est_hours: 1.5          # CLIP L/14 on about 1,660 images on 4 CPU cores dominates (guess)
 setup: ""
-run: "STAGE=ff_fit bash run_kaggle.sh {session}"
+run: "STAGE=ff_dry bash run_kaggle.sh {session}"
