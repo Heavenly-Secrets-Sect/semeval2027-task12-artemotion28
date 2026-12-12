@@ -2,14 +2,16 @@
 # (built 2026-12-12; cycles.md FF; PROTOCOL 2026-12-12; code src/artemotion/ff.py). To release: copy this file to
 # kaggle-run.yml, commit, then `gh release create <tag> --target <that commit>` (owner OK needed). A rerun needs a new
 # commit. One slug per manifest, so two ff sessions never queue as two versions of one notebook on one account.
-# ff-r1-s4: stage ff_dry, session 4 (CPU) = C0 reproduction on dev (ST3 .4488, ST2 seed-42 .7260, ST1 floor .5592 /
-# .5645 + decoy gate, tolerance .003) and the ST2 / ST3 test path (fit train+val) rehearsed on the dev inputs; zips
-# validated. Independent of the GPU fit: release now (must pass before 8 Jan, ST3 test day is 10 Jan).
-notebook: artemotion28-ff-dry
-sessions: [4]
-accelerator: none       # CPU session
-internet: true          # clone, CLIP B/32 + L/14 downloads
+# ff-r1-s5: stage ff_dry, session 5 (CPU) = the ST1 final system on the dev inputs through the CPU test path: download
+# and sha256-check the ff_fit artifacts, floors on train+val, e5 probes, 10 fine-tunes on CPU, seed-averaged blend, both
+# runs, official zip validated; gates: CPU-vs-GPU label agreement >= .99, dev decoy gate, text agreement, collapse.
+# Release only AFTER ff-r1-s1 finished and its report shows every artifact on the hub.
+notebook: artemotion28-ff-st1dry
+sessions: [5]
+accelerator: none
+internet: true
 budget_hours: 11.5
-est_hours: 1.5          # CLIP L/14 on about 1,660 images on 4 CPU cores dominates (guess)
+est_hours: 3.0          # CPU inference of e5-large + 10 XLM-R-base models on about 16k dev rows (guess)
+secrets: ["HF_TOKEN"]   # read the private repo; never printed
 setup: ""
 run: "STAGE=ff_dry bash run_kaggle.sh {session}"
