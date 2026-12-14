@@ -905,3 +905,6 @@ FF-s4-st2-dev,2026-12-12,9bb0b56,FF,st2_c0_shrink (test path rehearsal),42,dev,-
 FF-s4-st1-floor-text,2026-12-12,9bb0b56,FF,st1_c0_floor_text,-,dev,-,macro_f1,0.5597,0,"ff-r1-s4 CPU; ref .5592 PASS; text agreement 1.0 (7,946 pairs)",
 FF-s4-st1-floor-mm,2026-12-12,9bb0b56,FF,st1_c0_floor_mm,-,dev,-,macro_f1,0.5648,0,"ff-r1-s4 CPU; ref .5645 PASS; decoy gate 685 vs 402, p 3.9e-18",
 FF-s1-cost,2026-12-12,d90f6ab,FF,ff_fit session 1,-,-,-,t4_gpu_hours,6.5,6.5,3.25 h x 2 T4; 20/20 artifacts,
+FF-s5-st1-b3-text,2026-12-14,aeccd5a,FF,st1_b3_text (CPU dry run from hub),42/123/2024/7/99,dev IN-SAMPLE (train+val fit),-,macro_f1,0.8854,0,"ff-r1-s5 CPU; in-sample, NOT comparable with c4-r1 dev .5958; CPU-vs-GPU blend label agreement .99988 (min component .9990); text agreement 1.0 (7,946 pairs); fallback False; zip validated",
+FF-s5-st1-b3-mm,2026-12-14,aeccd5a,FF,st1_b3_mm (CPU dry run from hub),42/123/2024/7/99,dev IN-SAMPLE (train+val fit),-,macro_f1,0.9015,0,"ff-r1-s5 CPU; in-sample, NOT comparable with c4-r1 dev .5973; CPU-vs-GPU blend label agreement 1.0 (min component .9991); decoy gate 841 vs 215 p 3.1e-88; mm differs 14.2 %; zip validated",
+FF-s5-cost,2026-12-14,aeccd5a,FF,ff_dry session 5 (CPU),-,-,-,wall_hours,1.58,0,"ci 5,693 s; exit 0; 20/20 artifacts sha256-verified; all 9 gates True; ST1 READY",
