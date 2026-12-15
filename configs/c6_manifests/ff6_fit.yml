@@ -1,0 +1,18 @@
+# Run manifest for the message-talisman Kaggle bot. FINAL FIT ff-r2 of A6 (cycles.md C6; PROTOCOL 2026-12-16 'C6'; code
+# src/artemotion/ff6.py). RELEASE ONLY AFTER H6 PASSED and `c6 merge --write-ff-config` was committed (configs/FF_A6.json
+# with h6_verdict 'A6 replaces b3' and the A6 weights): otherwise every session exits 11 at once (ff6 guard).
+# To release: copy this file to kaggle-run.yml, commit, `gh release create ff-r2-s11-12 --target <that commit>` (owner OK).
+#   s11  TAPT (lane 0) + af_plain_tapt_l96 on train+val, seeds 42 / 2024 (lane 0) and 123 (lane 1)   6.2 h  12.4 T4-GPU-h
+#   s12  TAPT (lane 0) + seeds 7 (lane 0) and 99 (lane 1)                                            4.05 h  8.1 T4-GPU-h
+# Each fit: K4 sanity, dev prediction, fp16 save (~1.1 GB), strict reload agreement >= .995, upload + sidecar (last) to
+# the PRIVATE HF repo; seeds already on the hub are skipped (a rerun on a new commit resumes).
+# Slug: the EXISTING ff-r1 slug artemotion28-ff-fit (new versions only; no new notebook).
+notebook: artemotion28-ff-fit
+sessions: [11, 12]
+accelerator: gpu        # 2 x Tesla T4
+internet: true          # clone, AfroXLMR download (ungated), HF upload
+budget_hours: 11.5      # HARD_STOP = T0 + 10.25 h; planned wall 6.2 / 4.05 h
+est_hours: 6.2
+secrets: ["HF_TOKEN"]   # WRITE scope (upload to the private repo); never printed
+setup: ""
+run: "STAGE=ff6_fit bash run_kaggle.sh {session}"

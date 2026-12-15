@@ -1,0 +1,14 @@
+# Run manifest for the message-talisman Kaggle bot. ff-r2-s13: stage ff6_dry (CPU) = A6 on the dev inputs through the CPU
+# test path from the private hub (floor refit, ff-r1 e5 probes, the 5 ff-r2 AfroXLMR fits); gates: CPU-vs-GPU label
+# agreement >= .99 per component and per blend, dev decoy gate, text agreement, no collapse, zip valid. The dev F1 is
+# IN-SAMPLE (never reported). Release only after ff-r2-s11/s12 show 5/5 af artifacts on the hub (and H6 passed).
+# Slug: the EXISTING ff-r1 dry-run slug artemotion28-ff-st1dry.
+notebook: artemotion28-ff-st1dry
+sessions: [13]
+accelerator: none
+internet: true
+budget_hours: 11.5
+est_hours: 4.0          # floor + e5 (31 min in ff-r1-s5) + 5 AfroXLMR-large CPU passes (~30-45 min each, guess)
+secrets: ["HF_TOKEN"]   # read the private repo; never printed
+setup: ""
+run: "STAGE=ff6_dry bash run_kaggle.sh {session}"

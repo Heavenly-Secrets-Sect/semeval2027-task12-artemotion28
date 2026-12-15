@@ -4,6 +4,7 @@ loss guard + LLM BOS prefix + early divergence stop, s21 fp16 checkpoint, and th
 pre-registered cell exactly once, K1 reported only, s1's retry only, walls <= 8.5 h, manifest)."""
 import gc
 import json
+import re
 import tempfile
 import threading
 import time
@@ -298,6 +299,8 @@ class RepairMapTest(unittest.TestCase):
 
     def test_manifest(self):
         txt = (ROOT / "kaggle-run.yml").read_text()
+        if not re.search(r"(?m)^sessions: \[23", txt):
+            self.skipTest("kaggle-run.yml now holds a later round's manifest (c5-rep was released from 6f3f08f)")
         self.assertRegex(txt, r"(?m)^notebook: artemotion28-ci2\b")
         self.assertRegex(txt, r"(?m)^sessions: \[23, 24, 25, 26, 27, 28, 29, 30\]")
         self.assertRegex(txt, r"(?m)^budget_hours: 11\.5\b")

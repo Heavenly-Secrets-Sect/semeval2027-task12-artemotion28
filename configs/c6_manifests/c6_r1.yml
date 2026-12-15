@@ -1,0 +1,18 @@
+# Run manifest for the message-talisman Kaggle bot (see message-talisman/docs/kaggle-ci).
+# Round c6-r1 (built 2026-12-16; cycles.md C6; PROTOCOL 2026-12-16 'C6'): stage c5_round (the c5 code, arm, TAPT and pins
+# unchanged), sessions 31-32 = af_plain_tapt_l96 (AfroXLMR-large-76L + in-session TAPT, plain CE, max_len 96, NFC) CV seeds
+# 7/99 and the train-only dev fits of seeds 123/2024/7/99. Every session SELF-SMOKES first (TAPT 3 steps + save/load,
+# memory probe bs 32 x 96 on worst-case captions, fold 0 + dev s42 at 240 paintings, real scorer, dev decoy agreement).
+#   s31  TAPT (lane 0) + cv s7 f0-f4, s99 f0-f2               planned 8.25 h (measured table: ~7.5 h)   16.5 T4-GPU-h
+#   s32  TAPT (lane 0) + cv s99 f3-f4 + dev s123, s2024, s7, s99 planned 7.45 h (measured: ~6.8 h)    14.9 T4-GPU-h
+# Slug: the EXISTING c5-rep slug artemotion28-ci2 (KAGGLE-RUNBOOK: Kaggle 429 "Too many new notebooks created": push new
+# versions of existing notebooks, never a new slug). Merge after both: `python -m artemotion.c6 merge --roots <c5-r1
+# s6..s10, c6-r1 s31, s32, c5-r2 s14, s16, s18> --c4-roots <c4-r1 s1..s10> --out outputs/c6 --write-ff-config`.
+notebook: artemotion28-ci2
+sessions: [31, 32]
+accelerator: gpu       # 2 x Tesla T4
+internet: true         # clone the repo and the task data, download AfroXLMR-76L once (prefetch), then offline
+budget_hours: 11.5     # bot max; Kaggle limit 12 h; HARD_STOP = T0 + 10.25 h; planned wall <= 8.5 h
+est_hours: 8.3
+setup: ""
+run: "STAGE=c5_round bash run_kaggle.sh {session}"

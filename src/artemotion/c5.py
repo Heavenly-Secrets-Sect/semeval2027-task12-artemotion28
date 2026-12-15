@@ -10,7 +10,8 @@ Spec: PROPOSAL-v2 §4; pre-registration: PROTOCOL.md 2026-12-05 (H5a-H5c, K1-K4)
 
 Sessions: c5-r1 = 1-12 (XLM-R-large 1-5, AfroXLMR-76L+TAPT 6-10, Glot500 + Serengeti 11-12); c5-r2 GPU = 13-21
 (Qwen3-8B 13-14, Llama-3.1-8B 15-16, Aya-expanse-8B 17-18 with tiny-aya and the few-shot row on their spare lanes,
-monolingual 19, mmBERT 20, LaBSE / mDeBERTa / probes / kNN 21); c5-r2 CPU = 22 (accelerator none, separate manifest).
+monolingual 19, mmBERT 20, LaBSE / mDeBERTa / probes / kNN 21); c5-r2 CPU = 22 (accelerator none, separate manifest);
+repair c5-rep = 23-30; round c6-r1 = 31-32 (AfroXLMR-76L+TAPT plain seeds 7/99 + dev fits; PROTOCOL 2026-12-16 C6).
 Every session first SELF-SMOKES exactly its own arms (--size smoke: 240 paintings, seed 42, fold 0 + the dev fit of
 every arm, a train-mode memory probe at the real micro-batch on worst-case inputs at the real max_len, 3 optimiser
 steps, predict, the real scorer, the inner nested blend, the official dev decoy / agreement check, partial zip) and
@@ -319,7 +320,33 @@ def repair_sessions(S):
     return R
 
 
+# ---------------------------------------------------------------- round c6-r1 (sessions 31-32; PROTOCOL 2026-12-16 C6)
+# H6 needs af_plain_tapt_l96 on 5 seeds with dev fits for every seed. In hand (c5-r1 s6-s10): CV seeds 42/123/2024,
+# dev seed 42. c6-r1 adds CV seeds 7/99 (10 folds) and the train-only dev fits of seeds 123/2024/7/99, with the c5
+# code, arm, TAPT (in-session, lane 0 first; lane 1 waits for it) and pins unchanged. floor / e5 come from c4-r1.
+C6 = (31, 32)
+C6_RELEASE = "c6-r1"
+C6_ARM = "af_plain_tapt_l96"
+# MEASURED AF+TAPT times (c5-r1 s6-s10 job_times.jsonl, waits excluded): TAPT 5022-5117 s (1.39-1.42 h), cv
+# af_plain 5151-5512 s (1.43-1.53 h), cv af_lare up to 5889 s (1.64 h), dev af_plain s42 6833 s (1.90 h), dev af_lare
+# 6403-6650 s; setup + self-smoke 0.05-0.07 h. Planning table = the maxima rounded up (~5 %).
+COST_H_C6 = dict(COST_H)
+COST_H_C6.update({("cv", "large96"): 1.6, ("dev", "large96"): 2.0, ("tapt", "tapt"): 1.45})
+
+
+def c6_sessions():
+    """s31: TAPT + 9 CV folds (seed 7 all, seed 99 f0-f2); s32: TAPT + seed 99 f3-f4 + the 4 dev fits."""
+    cv = lambda s, f: J("cv", C6_ARM, s, f)
+    dev = lambda s: J("dev", C6_ARM, s)
+    tapt = J("tapt", C6_ARM, 42)
+    t = COST_H_C6[("tapt", "tapt")]
+    lanes = {31: [[tapt, cv(7, 0), cv(7, 1), cv(7, 2), cv(99, 0)], [cv(7, 3), cv(7, 4), cv(99, 1), cv(99, 2)]],
+             32: [[tapt, cv(99, 3), dev(123), dev(2024)], [cv(99, 4), dev(7), dev(99)]]}
+    return {k: {"release": C6_RELEASE, "kind": "tapt", "tapt_wait": t, "lanes": v} for k, v in lanes.items()}
+
+
 SESSIONS = build_sessions()
+SESSIONS.update(c6_sessions())
 
 
 def session_arms(k):
@@ -330,7 +357,7 @@ def planned_wall(k):
     """Planned wall (h) of a session: setup + smoke + the slowest lane (lane 1 of a TAPT session starts after TAPT)."""
     s = SESSIONS[k]
     lanes = s["lanes"]
-    table = COST_H if s["release"] == REPAIR_RELEASE else COST_H_V1   # r1/r2: the plan they were released with
+    table = {REPAIR_RELEASE: COST_H, C6_RELEASE: COST_H_C6}.get(s["release"], COST_H_V1)   # r1/r2: their own plan
     walls = []
     for i, lane in enumerate(lanes):
         w = lane_wall(lane, table)
@@ -1937,7 +1964,7 @@ def cmd_plan(a):
     for r in rows:
         print(f"s{r['session']:>2} {r['release']:<10} {r['kind']:<5} jobs {r['jobs']:>3}  wall {r['planned_wall_h']:>5.2f} h  "
               f"T4-GPU-h {r['t4_gpu_h']:>5.1f}  {','.join(r['arms'])}")
-    for rel in ("c5-r1", "c5-r2", "c5-r2-cpu", REPAIR_RELEASE):
+    for rel in ("c5-r1", "c5-r2", "c5-r2-cpu", REPAIR_RELEASE, C6_RELEASE):
         print(rel, "total T4-GPU-h", round(sum(r["t4_gpu_h"] for r in rows if r["release"] == rel), 1))
     return 0
 

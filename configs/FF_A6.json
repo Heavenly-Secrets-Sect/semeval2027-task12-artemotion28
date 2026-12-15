@@ -1,0 +1,20 @@
+{
+  "id": "FF_A6",
+  "frozen": "2026-12-16 (PROTOCOL.md change log 2026-12-16 'C6', before any c6-r1 or ff-r2 result)",
+  "note": "Final fit ff-r2 of A6 = {floor, e5, af_plain_tapt_l96}. Written by `python -m artemotion.c6 merge --write-ff-config` (weights = the A6 all-train-OOF weights per seed and family, never re-chosen; h6_verdict). Every ff6 session refuses to run (exit 11) unless h6_verdict is 'A6 replaces b3' and every weight is set.",
+  "hf_repo": "kietnt0603/semeval2027-task12-artemotion28-finalfit",
+  "test_hf_dataset": "kietnt0603/semeval2027-task12-artemotion28-test",
+  "seeds": [42, 123, 2024, 7, 99],
+  "min_seeds": 3,
+  "tau": 0.5,
+  "h6_verdict": null,
+  "h6_source": null,
+  "af": {"arm": "af_plain_tapt_l96", "hf": "Davlan/afro-xlmr-large-76L", "base_dir": "base/af_tapt", "max_len": 96,
+         "tapt": "c5 recipe: MLM 2 epochs over all train+val captions (unlabeled), seed 42, 1,000 held-out captions, K2 >= 10 % drop"},
+  "fit_sessions": {"11": [42, 123, 2024], "12": [7, 99]},
+  "st1": {
+    "components": {"a6": ["floor", "e5", "af"]},
+    "weights": {"a6": null},
+    "fallback": "configs/FF_final.json: the ff-r1 chain b3 -> b2 (floor+e5) -> floor, with its own weights"
+  }
+}

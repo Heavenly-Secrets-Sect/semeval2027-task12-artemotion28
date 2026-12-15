@@ -64,6 +64,11 @@ STEP = 10   # simplex grid step 1/10 for every blend (pre-registered, PROTOCOL 2
 
 
 # ---------------------------------------------------------------- blend definitions (pre-registered)
+# Components of later rounds (c6: the c5 arm af_plain_tapt_l96), registered by their module: name -> arm dir, the same
+# for both families (text models store logp_wrong = logp). Empty for c4 itself.
+EXTRA_COMPS = {}
+
+
 def comp_dirs(fam):
     """Component name -> OOF dir relative to a session root."""
     d = {"floor": f"floor/{fam}", "e5": f"cv/{E5[fam]}", "ft": f"cv/{FT[fam]}"}
@@ -71,11 +76,14 @@ def comp_dirs(fam):
         d["large"] = "cv/text_large"
     else:
         d.update({"img_siglip": "cv/img_siglip_perlang", "img_l14": "cv/img_l14_perlang"})
+    d.update({c: f"cv/{arm}" for c, arm in EXTRA_COMPS.items()})
     return d
 
 
 def dev_name(comp, fam):
     """Dev prediction dir name of a component (under <root>/dev/)."""
+    if comp in EXTRA_COMPS:
+        return EXTRA_COMPS[comp]
     return {"floor": f"floor_{fam}", "e5": E5[fam], "ft": FT[fam], "large": "text_large",
             "img_siglip": "img_siglip_perlang", "img_l14": "img_l14_perlang"}[comp]
 
@@ -198,12 +206,13 @@ def seeds_available(roots, fam, comps, seeds=SEEDS5, incomplete=None):
 
 
 # ---------------------------------------------------------------- evaluation of one family (CV + dev)
-def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None):
+def eval_family(roots, fam, tr, inp=None, n_boot=2000, blends=None, preds_out=None):
     """Per-seed nested blends on grouped CV, the dev score of each blend (weights chosen on train OOF only), decoy /
-    agreement checks, verdicts. `inp` = official dev input frame (ex.dev_st1_inputs) or None."""
+    agreement checks, verdicts. `inp` = official dev input frame (ex.dev_st1_inputs) or None. `preds_out` (dict, optional)
+    receives {blend: {seed: (gold, nested_pred)}} for further paired comparisons (c6)."""
     dirs = comp_dirs(fam)
     rep = {"family": fam, "blends": {}}
-    preds = {}
+    preds = {} if preds_out is None else preds_out
     for bname, comps in (blends or BLENDS[fam]).items():
         inc = []
         seeds = seeds_available(roots, fam, comps, SEEDS5, inc)

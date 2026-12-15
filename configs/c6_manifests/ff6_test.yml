@@ -1,0 +1,14 @@
+# Run manifest for the message-talisman Kaggle bot. ff-r2-s14: stage ff6_test (CPU) = ST1 TEST, both runs, with A6 (joint
+# fallback: the ff-r1 chain b3 -> b2 -> floor, exit 20). Release on or after 17 Jan 06:00 UTC once
+# phase_inputs/test/st1_test.csv and its images are on GitHub (or in the private HF dataset fallback), and only if
+# ff-r2-s13 passed every gate; else release ff-r1-s8 (configs/ff_manifests/ff_test_s8_st1.yml, b3) instead. Never both
+# on the same day (same slug). Package: `python3 scripts/ff_package.py --result <zip> --task st1`.
+notebook: artemotion28-ff-st1
+sessions: [14]
+accelerator: none
+internet: true
+budget_hours: 11.5
+est_hours: 5.5          # about 1.4 x the dev dry run (test about 121 paintings vs 86)
+secrets: ["HF_TOKEN"]
+setup: ""
+run: "STAGE=ff6_test bash run_kaggle.sh {session}"

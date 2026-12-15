@@ -60,6 +60,7 @@ if [ "$MODE" = "outer" ]; then
   NEED_GPU=1
   [ "$STAGE" = c5_round ] && [ "$SESSION" = 22 ] && NEED_GPU=0   # c5-r2 CPU session (accelerator: none)
   case "$STAGE" in ff_dry|ff_test) NEED_GPU=0 ;; esac            # ff-r1 CPU sessions (accelerator: none)
+  case "$STAGE" in ff6_dry|ff6_test) NEED_GPU=0 ;; esac          # ff-r2 CPU sessions (accelerator: none)
   [ "$NEED_GPU" = 0 ] || nvidia-smi -L | grep -q GPU || { echo "no GPU" >&2; exit 2; }
   LIMIT=$(( HARD_STOP + 1800 - $(date +%s) ))
   [ "$LIMIT" -gt 60 ] || { echo "no time left (LIMIT=$LIMIT s)" >&2; exit 5; }
@@ -256,7 +257,7 @@ PY
     # Task 4 c2-r2 s5-s7: transformers 5.x kernelizes layers with Hub kernels unless USE_HUB_KERNELS is false, which
     # fails under HF_HUB_OFFLINE (Llama rotary). The c4-r1 image has no `kernels` package, but never rely on that.
     export USE_HUB_KERNELS=0
-    KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-30" >&2; exit 4; }
+    KIND=$(python3 -m artemotion.c5 kind --session "$SESSION") || { echo "c5_round has sessions 1-32" >&2; exit 4; }
     echo "c5 session $SESSION kind $KIND"
     [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
     [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
@@ -325,6 +326,35 @@ PY
     hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
     hb "self-smoke passed"
     python3 -m artemotion.ff session --stage "$STAGE" --session "$SESSION" --size full --out "$PACK"
+    ls -l "$PACK/submission" 2>/dev/null || true
+    ;;
+  ff6_fit|ff6_dry|ff6_test)
+    # FINAL FIT ff-r2 of A6 (cycles.md C6, PROTOCOL 2026-12-16 'C6'; code src/artemotion/ff6.py). RELEASE ONLY AFTER H6
+    # PASSED: `ff6 guard` exits 11 unless configs/FF_A6.json carries 'A6 replaces b3' and every A6 weight (written by
+    # `c6 merge --write-ff-config`). Sessions:
+    #   ff6_fit  (GPU)  11 TAPT + af_plain_tapt_l96 seeds 42/123/2024 | 12 TAPT + seeds 7/99, train+val -> PRIVATE HF repo
+    #   ff6_dry  (CPU)  13 A6 on the dev inputs from the hub (CPU path; gates as ff-r1-s5)
+    #   ff6_test (CPU)  14 ST1 TEST with A6 (from 17 Jan 06:00 UTC); fallback = the ff-r1 chain b3 -> b2 -> floor
+    # Environment = the image as is (versions vs the c4-r1 / c5 pin -> env_check.json). HF_TOKEN never printed.
+    # Full-run exit codes: 0 ok, 1 gate or missing output, 6 test input missing, 11 guard, 20 fallback used.
+    export ARTEMOTION_DATA="$TASK" PYTHONPATH="$ROOT/src" TOKENIZERS_PARALLELISM=false ARTEMOTION_CACHE="/kaggle/temp/cache"
+    export HF_HOME="${HF_HOME:-/kaggle/temp/hf}" FF_ART_DIR="/kaggle/temp/ff_art" FF_WEIGHTS_DIR="/kaggle/temp/ff_weights"
+    export FF_BASE_DIR="/kaggle/temp/ff_base" TAPT_DIR="/kaggle/temp/tapt" USE_HUB_KERNELS=0
+    python3 -m artemotion.ff6 guard || { echo "FATAL ff6 guard: H6 has not passed (see configs/FF_A6.json)" >&2; exit 11; }
+    [ -d "$TASK/.git" ] || git clone --depth 1 https://github.com/artemotion-28/artemotion-28 "$TASK"
+    [ -s "$TASK/annotations/artelingo28_train_val.csv" ] || { echo "FATAL task data missing after clone" >&2; exit 6; }
+    git -C "$TASK" log -1 --format='task repo commit %h %ci' || true
+    ls "$TASK/phase_inputs/test" 2>/dev/null | sed 's/^/task repo phase_inputs\/test: /' || echo "task repo has no phase_inputs/test yet"
+    pip freeze > "$PACK/env.txt" 2>/dev/null || true
+    python3 -m artemotion.ff6 env --stage "$STAGE" --out "$PACK" || { echo "FATAL core imports / versions failed" >&2; exit 8; }
+    [ -n "${HF_TOKEN:-}" ] || { echo "FATAL HF_TOKEN not set (manifest secrets: [\"HF_TOKEN\"])" >&2; exit 7; }
+    if [ "$STAGE" = ff6_fit ]; then NG=$(nvidia-smi -L | grep -c GPU); [ "$NG" -gt 2 ] && NG=2; export NUM_GPUS="$NG"; fi
+    hb "setup done"
+    python3 -m artemotion.ff6 session --stage "$STAGE" --session "$SESSION" --size smoke --out "$PACK/smoke" \
+      || { echo "SELF-SMOKE FAILED (stage $STAGE session $SESSION): see smoke/ft_progress.log" >&2; exit 9; }
+    hz partial --src "$PACK" --extra "$SESSION_LOG" >/dev/null || true
+    hb "self-smoke passed"
+    python3 -m artemotion.ff6 session --stage "$STAGE" --session "$SESSION" --size full --out "$PACK"
     ls -l "$PACK/submission" 2>/dev/null || true
     ;;
   harness_selftest)
