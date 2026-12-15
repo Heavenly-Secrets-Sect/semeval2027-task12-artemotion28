@@ -1,4 +1,6 @@
 # STATUS: semeval2027-task12-artemotion28
+
+> 2026-12-15 Codabench 18466 DEV upload st1_dev_best.zip (train-only c4-r1 fits; text = floor+e5+XLM-R-large 3 seeds, mm = 3-way blend 5 seeds; submission 1113655): leaderboard score (multimodal F1) .5986 = our expected .5987. Per-language text vs mm differences mix two systems (text uses XLM-R-large): IsiNdebele .665 vs .443, IsiXhosa .526 vs .381, Emakhuwa .437 vs .598, English .531 vs .477 -> Nguni languages gain most from XLM-R-large. Leaderboard ranks by multimodal F1; top-1 .807 looks dev-trained (dev labels public); credible cluster .60-.66; ours ~13th. Next: merge C5 (LARE / LLM / routing) to see whether ST1 reaches .62-.66 (D3 cut-off 28 Jan).
 Last updated: 2026-12-14 (ff-r1-s5 CPU ST1 dry run: all gates pass, ST1 READY, so ST1/ST2/ST3 all READY for test day; before: ff-r1-s1 GPU fit 20/20 artifacts on the private HF repo and ff-r1-s4 CPU dry run reproduce C0: ST3/ST2 READY, ST1 needs the s5 CPU dry run; before: 2026-12-12 FINAL FIT ff-r1 built; earlier: 2026-12-05 C5 built, not released; before: c4-r1 ingested: 11/12 sessions exit 0, s11 VLM OOM, rerun c4-r2-s11 pending; pre-registered 3-way blend PASSES for text and mm). Update this file at the end of every working session. Research details: RESEARCH.md.
 
 ## Task
