@@ -212,7 +212,41 @@ Measured cost (h): cv large96 1.43-1.64, dev 1.78-1.95, TAPT 1.40-1.42, cv base9
 | s29 / s30 | Qwen + Llama f4 + dev / Aya f4 + dev (+ e5) | 8.35 / 4.60 | 16.7 / 9.2 |
 | **c5-rep** | 8 sessions, 78 cells + TAPT + 5 e5 probes | | **116.2** |
 Release: the commit with this card, kaggle-run.yml `notebook: artemotion28-ci2`, `sessions: [23..30]`, budget 11.5. Merge = roots of c5-r1 + c5-r2 + c5-rep (first root wins per fold; no cell is in two roots). Unit tests: `tests/test_c5_repair.py` (20 tests, ~3 s) + `tests/test_c5.py`.
-Result: pending.
+Result (PARTIAL merge, ingested 2026-12-15; `c5 merge` exit 2 = incomplete pre-registered seeds; report outputs/c5/report_c5_merged.json, per-arm table outputs/c5/armtable.json, exploratory blends outputs/c5/cands.json; local only, nothing run on a GPU here):
+- Sessions (exit, wall h): r1 23bd6aa s1 1 (5.82, FAILED zip, s123_f1 LARE retry OOM), s2-s5 0 (7.78/6.04/7.47/4.54), s6 1 (6.43, gate skip), s7-s10 0 (7.39/7.96/7.43/5.88), s11 1 (5.25) and s12 1 (4.58): Serengeti dropped by the tokenizer fault, **Glot500 survived in both** (s12 v2 DID run, contrary to the repair card; so the s24/s25 Glot500 jobs duplicate it, first root wins). r2 e615787: s13/s15/s17 exit 9 at 0.11 h (every LLM dropped by the smoke loss guard), s14 0 (6.20), s16 0 (3.23), s18 0 (3.53), s19 0 (2.30), s20 0 (8.77), s21 0 (6.30; mDeBERTa dropped). r2-cpu 71d438f s22 0 (3.35 h CPU). c5-rep 6f3f08f: s24 0 (5.07), s25 0 (5.09), s26 0 (2.41), s28 0 (2.45); **s23 and s27 still RUNNING on Kaggle at fetch (2026-12-15)**; s29/s30 not in the Kaggle listing (never released). s24/s26 zips taken from _kaggle-backup (Kaggle listing failed). About 244 T4-GPU-h spent so far (r1 153, r2 61, rep 30).
+- Missing pre-registered cells (exactly): xl_lare_l96 seed 123 folds 0, 1 and seed 2024 fold 0; af_lare_tapt_l96 seed 2024 fold 1 (all four in s23, running). Seeds 7/99 of XL/AF/SE-LARE (c5-r3) were never built. Exploratory gaps: Qwen3-8B and Aya-expanse-8B folds 1, 3, 4 (K3 stopped both after fold 0: fold-0 F1 .433 / .405 < .45; f4 + dev were in the unreleased s29/s30); Llama-3.1-8B: nothing yet (s27 running); mono kyrgyzbert LARE f3 and wangchan plain f4 (K4, not rerun). Floors: 145 in-session floor files bit-equal to c4-r1. K1: fired only in r1 s5 (XL fold-0 LARE .5388 < floor .5404); all other K1 checks pass. K2: TAPT held-out MLM 4.16 -> 1.52 (-63 %), TAPT used.
+- Main table, grouped 5-fold CV, mean±SD over seeds (alone = the arm by itself; +fe = nested {floor, e5, arm} on the same rows; 28L):
+| Arm | seeds | alone 28L | alone 25L | AfrIn | AfrNot | +fe 28L |
+|---|---|---|---|---|---|---|
+| floor / e5 / b3-ft (c4) | 5 | .5514 / .5379 / .5293 | .5483 / .5268 / .5159 | .518 / .462 / .425 | .446 / .408 / .306 | fe .5809; b3 .5941 |
+| XLM-R-large@64 (c4 x3) | 3 | .5519±.0008 | .5385 | .444 | .326 | .6028±.0005 |
+| XL plain@96 | 3 | .5523±.0020 | .5392 | .446 | .322 | .6028±.0012 |
+| XL LARE@96 | 1 (42) | .5717 | .5646 | .523 | .452 | .5920 |
+| AF+TAPT plain | 3 | .5872±.0010 | .5784 | .550 | .454 | **.6146±.0008** |
+| AF+TAPT LARE | 2 (42,123) | .5946±.0020 | .5872 | .558 | .491 | .6042±.0018 |
+| Glot500 plain | 3 | .5192±.0002 | .5083 | .446 | .370 | .5922±.0005 |
+| Glot500 LARE | 3 | .5717±.0008 | .5655 | .525 | .461 | .5886±.0016 |
+| Serengeti plain (Afr-10) | 3 | .4699±.0040 | - | .500 | .399 | .5245 (Afr fe .5109) |
+| Serengeti LARE (Afr-10) | 3 | .5049±.0009 | - | .528 | .452 | .5173 |
+| R (a-priori, LARE) | 1 (42) | .5802 | .5741 | .555 | .458 | .5977 |
+| R-plain (routed plain) | 3 | .5866±.0016 | .5776 | .550 | .399 | .6140±.0015 |
+| R nested (LARE) | 1 | .5918 | .5843 | .555 | .492 | .6021 |
+| tiny-aya-global QLoRA | 1 (5 folds) | .5697 | .5579 | .530 | .340 | .6137 (b3 + it: +.0192) |
+| Qwen3-8B / Aya-exp-8B QLoRA | f0, f2 only | .433, .435 / .405, .434 | | | | K3 stop |
+| Qwen3-8B 8-shot (fold-0 sample 2.8k) | 1 | .442 | | | | - |
+| Llama-3.1-8B | - | s27 running | | | | |
+| mmBERT@192 | 3 | .5437±.0011 | .5315 | .456 | .362 | .5980±.0006 |
+| LaBSE plain / LARE | 1 | .5600 / .5872 | .5497 / .5795 | .507 / .538 | .387 / .474 | .6026 / .5996 |
+| mDeBERTa plain | 1 | .5301 | .5160 | .436 | .326 | .5967 |
+| probes AfriE5-L / bge-m3 / Qwen3-Emb-4B / me5-L-instr | 3 | .5612 / .5227 / .5331 / .5638 | .5503 / .5112 / .5181 / .5529 | .49 / .43 / .43 / .50 | .43 / .37 / .35 / .42 | .5938 / .5842 / .5920 / .5944 |
+| kNN32 e5 / bge-m3 | 3 | .4707 / .4690 | .4601 / .4584 | | | .5814 / .5827 |
+| floor NFC / family-pooled | 5 | .5512 / .5460 | .5480 / .5420 | | | .5810 / .5815 |
+Monolingual (seed 42, own language; alone plain/LARE, +fe gain plain/LARE): PhoBERT vie .683/.693 (+.014/+.009), KLUE kor .629/.616 (+.057/+.033), WangchanBERTa tha -/.629 (-/-.001), IndoBERT ind .526/.531 (+.003/+.013), MuRIL hin .650/.636 (+.019/+.004), tam .719/.698 (+.020/+.007), urd .491/.497 (+.025/+.001), BERTurk .609/.579 (+.019/+.011), KazRoBERTa .561/.678 (+.004/-.006), KyrgyzBERT .416/- (-.016), Tahrirchi uzb .576/.592 (+.013/+.002), Tagalog .525/.569 (+.008/+.003), Burmese .625/.665 (+.014/+.012), DarijaBERT .514/.559 (+.031/+.023), SwahiliRoBERTa .610/.606 (+.024/+.011). Plain adds more than LARE in 12 of the 13 complete pairs (not IndoBERT).
+- **H5a: NOT SUPPORTED (decided on the cells in hand; the merge prints 'incomplete' for XL/AF).** LARE minus plain in {floor, e5, b}: Glot500 -.0036±.0018 (CIs s42 [-.0072,-.0032], s2024 [-.0058,-.0016] entirely below 0), Serengeti -.0072±.0006 (every seed's CI below 0), XL s42 -.0121 [-.0146,-.0095], AF s42 -.0126, s123 -.0091 (both CIs below 0). The harm clause already fails and at most 2 of 4 could pass, so the missing s23 cells cannot change the verdict. LARE raises the arm alone (it contains the anchor) but duplicates the floor inside the blend.
+- **H5b: PARTIAL.** Seed 42 only (R-LARE needs XL-LARE 123/2024, AF-LARE 2024 from s23): AfrIn {floor,e5,R} - {floor,e5,XL-LARE} +.0270 [.0219,.0323] (dev .5773 vs .5230); AfrNot -.0019 [-.0111,.0072]. AfrNot is already NOT SUPPORTED (a seed CI includes 0); AfrIn pending seeds 123/2024.
+- **H5c: INCOMPLETE, cannot pass as built.** Needs 5 seeds of R; seeds 7/99 (c5-r3) were never built. Seed 42: S text .5977 vs b3 .5944 (+.0033 < .005; dev .5969 vs .6002 = -.0033), mm .6002 vs .5944 (+.0058 [.0026,.0088]; dev .5985 vs .5973; decoy CV 6319/4805, dev 331/247 pass). S vs x3 (floor+e5+XLM-R-large): -.0046 [-.0072,-.0020]. S is below the current best train-only system.
+- Exploratory (no p-values, never promoted under PROTOCOL; numbers for the owner): {floor, e5, AF+TAPT plain} text .6146±.0008 (3 seeds; dev s42 .6183), mm {floor_mm, e5_mm, AF plain} .6198±.0005 (dev s42 .6171); {floor, e5, R-plain} vs b3 +.0200±.0007, every CI > 0; {floor, e5, AF plain, tiny-aya} s42 .6225 (dev .6270). References: b3 .5941/.5938 CV, dev .5958/.5973; floor+e5+XLM-R-large .6028 CV (Codabench dev text .6088). Only seed 42 has plain-arm dev predictions. r3 LLM selection (PROPOSAL-v2 rule): tiny-aya (+.0192 over b3; the only LLM with 5 folds).
+- Verdict: b3 stays the ST1 submission (D3: C5's pre-registered S is incomplete, needs the unbuilt c5-r3 seeds 7/99, and at seed 42 fails the text rule and is below x3). The only C5 path that beats b3 by a wide margin is AF+TAPT PLAIN (exploratory): it would need a new PROTOCOL entry set before any further result, the owner's OK, and a final fit (TAPT + AF plain on train+val, 5 seeds) landing by 28 Jan. Next: ingest s23 (completes H5b AfrIn and the formal H5a cells) and s27 (Llama) when they finish.
 
 ## FF · 2026-12-12 · releases ff-r1-s1 (GPU) / ff-r1-s4, ff-r1-s5 (CPU dry runs) / ff-r1-s6, -s7, -s8 (CPU test) (ff-r1-s1 and ff-r1-s4 RAN 2026-12-12, ff-r1-s5 RAN 2026-12-14, all ingested 2026-12-14; s6-s8 not released; stages ff_fit / ff_dry / ff_test, budget_hours 11.5)
 H: none (no new claim). The FINAL FIT of the frozen submission systems (PROTOCOL 2026-12-12): ST1 both runs = b3 (floor + e5-large probe + XLM-R-base C1 fine-tune) refit on train+val, seeds 42/123/2024/7/99, c4-r1 all-train-OOF weights per seed, seed-averaged mixture, tau .5 with the train+val prior; joint fallback b3 (>= 3 complete seeds) -> floor+e5 -> floor. ST2 = C0 shrink (seed-42 triples), ST3 = C0 ridge on B/32 + L/14, both refit on train+val. | kill: none; gates in PROTOCOL 2026-12-12 (C0 dev reproduction within .003, CPU-vs-GPU agreement >= .99, decoy gate / text agreement, zip validators).

@@ -117,15 +117,15 @@ Rows added for the big round (2026-12-03 night, BUILT, all marked in PROTOCOL as
 | — | Floor rerun (noise; seeds 42/123/2024 reproduce C0, + 7/99) | DONE c3-r1 s6: text .5512±.0005, mm .5528±.0009 (5 seeds); 3-seed means reproduce C0 |
 
 Rows added for C5 (PROPOSAL-v2 Table 1 numbering in brackets; PROTOCOL 2026-12-05; all BUILT 2026-12-05, not released; confirmatory = rows 12-15 and 25-28 under H5a, row 30 under H5b, row 38 under H5c; everything else exploratory):
-| C5-a | [12-15] FT plain @ new max_len + NFC: XLM-R-large@96, AfroXLMR-76L+TAPT@96, Glot500-base@96, Serengeti@64 (African-10), 3 seeds | BUILT c5-r1 s1-s12 |
-| C5-b | [25-28] **LARE** on the same 4 backbones (cross-fitted anchor, zero-init head, β_lang / b_lang), 3 seeds (XL/AF/SE seeds 7/99 in c5-r3) | BUILT c5-r1 s1-s12 (H5a) |
-| C5-c | [30] **Routed R** (a-priori: AfrIn→AF, AfrNot→Serengeti, rest→XL) composed on CPU; [31] nested per-group routing (expl.) | BUILT `c5 merge` (H5b; H5c with c5-r3) |
-| C5-d | [38] **System S** = nested {floor, e5, R} vs b3, text and mm, 5 seeds | BUILT `c5 merge` (needs c5-r3 seeds 7/99) |
-| C5-e | [20-23] LLM QLoRA heads: Qwen3-8B, Llama-3.1-8B-Instruct, Aya-expanse-8B, tiny-aya-global, seed 42, 5 folds + dev, 3.75 h cap; [19] Qwen3-8B 8-shot prompting (fold-0 sample + dev) | BUILT c5-r2 s13-s18 (expl.) |
-| C5-f | [18] Monolingual encoders, own language, plain + LARE, seed 42 (15 pairs) | BUILT c5-r2 s19 (expl.) |
-| C5-g | [16] mmBERT-base@192 (3 seeds); [17] LaBSE FT plain + LARE, mDeBERTa-v3-base plain (seed 42) | BUILT c5-r2 s20-s21 (expl.) |
-| C5-h | [9] probes AfriE5-L / bge-m3 / Qwen3-Embedding-4B / me5-large-instruct; [6] kNN k=32 on e5 / bge-m3 (3 seeds) | BUILT c5-r2 s21 (expl.) |
-| C5-i | [4] floor on NFC text; [5] family-pooled TF-IDF (5 seeds, CV + dev) | BUILT c5-r2-cpu s22 (expl.) |
+| C5-a | [12-15] FT plain @ new max_len + NFC: XLM-R-large@96, AfroXLMR-76L+TAPT@96, Glot500-base@96, Serengeti@64 (African-10), 3 seeds | DONE (partial) 2026-12-15: in {floor,e5,b} XL .6028±.0012, AF+TAPT .6146±.0008, Glot500 .5922±.0005, Serengeti (Afr-10) .5245±.0011, 3 seeds; alone .5523/.5872/.5192/.4699 |
+| C5-b | [25-28] **LARE** on the same 4 backbones (cross-fitted anchor, zero-init head, β_lang / b_lang), 3 seeds (XL/AF/SE seeds 7/99 in c5-r3) | DONE (partial) 2026-12-15: **H5a NOT SUPPORTED**: LARE-plain in-blend Glot500 -.0036±.0018, Serengeti -.0072±.0006, XL s42 -.0121, AF s42/123 -.0108 (CIs below 0); missing XL-LARE s123 f0/f1, s2024 f0, AF-LARE s2024 f1 (s23 running); seeds 7/99 never built |
+| C5-c | [30] **Routed R** (a-priori: AfrIn→AF, AfrNot→Serengeti, rest→XL) composed on CPU; [31] nested per-group routing (expl.) | PARTIAL 2026-12-15: R s42 only: AfrIn +.0270 [.022,.032] (pending s23), AfrNot -.0019 [-.011,.007] NOT SUPPORTED; R-plain (expl.) +.0200±.0007 over b3; nested routing s42 +.0044 over a-priori |
+| C5-d | [38] **System S** = nested {floor, e5, R} vs b3, text and mm, 5 seeds | INCOMPLETE 2026-12-15 (c5-r3 never built): s42 S text .5977 vs b3 .5944 (dev -.0033), mm .6002 vs .5944; S vs x3 -.0046 -> b3 stays |
+| C5-e | [20-23] LLM QLoRA heads: Qwen3-8B, Llama-3.1-8B-Instruct, Aya-expanse-8B, tiny-aya-global, seed 42, 5 folds + dev, 3.75 h cap; [19] Qwen3-8B 8-shot prompting (fold-0 sample + dev) | PARTIAL 2026-12-15: tiny-aya 5 folds .5697 (+fe .6137, +.0192 over b3; selected for r3); Qwen3-8B f0/f2 .433/.435, Aya-exp-8B .405/.434 (K3 stop); Llama-3.1-8B s27 running; Qwen3 8-shot fold-0 sample .442 |
+| C5-f | [18] Monolingual encoders, own language, plain + LARE, seed 42 (15 pairs) | DONE 2026-12-15 (13 of 15 pairs complete; kir LARE f3, tha plain f4 K4): plain adds more than LARE in 12/13; best gains KLUE kor +.057, DarijaBERT +.031 over floor+e5 on own language |
+| C5-g | [16] mmBERT-base@192 (3 seeds); [17] LaBSE FT plain + LARE, mDeBERTa-v3-base plain (seed 42) | DONE 2026-12-15: mmBERT .5437±.0011 (+fe .5980); LaBSE plain/LARE .5600/.5872 (+fe .6026/.5996); mDeBERTa .5301 (+fe .5967) |
+| C5-h | [9] probes AfriE5-L / bge-m3 / Qwen3-Embedding-4B / me5-large-instruct; [6] kNN k=32 on e5 / bge-m3 (3 seeds) | DONE 2026-12-15: probes AfriE5-L .5612, bge-m3 .5227, Qwen3-Emb-4B .5331, me5-L-instr .5638 (+fe .5938/.5842/.5920/.5944); kNN32 e5/bge-m3 .4707/.4690 (+fe ~.581) |
+| C5-i | [4] floor on NFC text; [5] family-pooled TF-IDF (5 seeds, CV + dev) | DONE 2026-12-15: NFC floor .5512 (= floor), family-pooled .5460 (5 seeds); no gain in floor+e5 |
 | C5-j | [29] LLM-LARE, [32-34] −TAPT / family-LoRA / leakage check, ST2 B8-B10, ST3 B12/B13, [39] all-expert blend | TODO (c5-r3 / c5-r4 / CPU, not built) |
 
 Row 5 is the only new pre-registered paradigm. It is cheap (about 1 GPU-h to embed) and answers the question a reviewer will ask: is
