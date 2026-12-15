@@ -37,6 +37,7 @@ EXPL = {"text": {"x_a6_tinyaya": A6 + ("tinyaya",), "x3_floor_e5_large": ("floor
 PASS = "A6 replaces b3"
 STAYS = "b3 stays"
 INCOMPLETE = "incomplete (b3 stays)"
+FLOORS_DIFFER = "in-session floors differ from c4-r1 (b3 stays)"
 FF_CFG = Path(__file__).resolve().parents[2] / "configs" / "FF_A6.json"
 
 
@@ -91,8 +92,9 @@ def write_ff_config(rep, path=FF_CFG):
     c = json.loads(Path(path).read_text())
     w = ff_weights(rep)
     complete = all(len(w[f]) == len(SEEDS5) for f in FAMS)
-    c["st1"]["weights"]["a6"] = w if complete else None
-    c["h6_verdict"] = rep["H6"]["verdict"] if complete else INCOMPLETE
+    floors_bad = bool((rep.get("floor_equality") or {}).get("bad"))   # merge exit 3: never unlock ff-r2
+    c["st1"]["weights"]["a6"] = w if complete and not floors_bad else None
+    c["h6_verdict"] = FLOORS_DIFFER if floors_bad else (rep["H6"]["verdict"] if complete else INCOMPLETE)
     c["h6_source"] = {"report": "outputs/c6/report_c6_merged.json", "written": time.strftime("%F %T"),
                       "per_family": {f: rep["H6"]["families"][f]["verdict"] for f in FAMS}}
     Path(path).write_text(json.dumps(c, indent=2) + "\n")

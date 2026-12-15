@@ -220,6 +220,12 @@ class FFConfigTest(unittest.TestCase):
             c = c6.write_ff_config(rep, p)
             self.assertEqual(c["h6_verdict"], c6.INCOMPLETE)
             self.assertIsNone(c["st1"]["weights"]["a6"])
+            rep = _rep_with_weights()
+            rep["floor_equality"] = {"checked": 1, "bad": ["floor/text s42_f0"]}
+            c = c6.write_ff_config(rep, p)   # merge exit 3: a PASS verdict must not unlock ff-r2
+            self.assertEqual(c["h6_verdict"], c6.FLOORS_DIFFER)
+            self.assertIsNone(c["st1"]["weights"]["a6"])
+            self.assertTrue(ff6.guard(c))
 
     def test_every_ff6_session_refuses_while_locked(self):
         with tempfile.TemporaryDirectory() as t:
